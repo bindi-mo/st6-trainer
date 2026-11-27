@@ -68,7 +68,6 @@ CATEGORIES = {
             "upper_p2_drive_corner",
             "lower_p1_sa_bracket",
             "lower_p2_sa_bracket",
-            "lower_frame_meter_top_edge",
         ],
     ),
     "2": (
