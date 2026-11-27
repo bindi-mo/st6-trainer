@@ -57,8 +57,6 @@ struct ScannerConfig
     double threshold_attack_property = 0.90;
 
     // Round detection thresholds
-    double hp_reset_low_threshold = 0.3;  // HP がこの値未満なら「ラウンド終了」とみなす（補完用）
-    double hp_reset_high_threshold = 0.7; // HP がこの値を超えたら「ラウンド開始」とみなす（補完用）
     int round_timer_gap_frames = 300;     // ラウンド間の最小フレーム間隔
     int round_duration_frames = 5940;     // 1ラウンドの想定フレーム数（99秒 @60fps）
 
@@ -302,8 +300,6 @@ struct ScannerImpl
         extract_int("search_x_tolerance_px", config.calib_config.search_x_tolerance_px);
 
         // Round detection config
-        extract_double("hp_reset_low_threshold", config.hp_reset_low_threshold);
-        extract_double("hp_reset_high_threshold", config.hp_reset_high_threshold);
         extract_int("round_timer_gap_frames", config.round_timer_gap_frames);
         extract_int("round_duration_frames", config.round_duration_frames);
 
