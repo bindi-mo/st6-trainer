@@ -15,7 +15,7 @@ int main(int argc, char* argv[])
     std::cout << "[Test] Creating scanner for: " << video_path << std::endl;
 
     ScanConfig config = {};
-    config.template_pack_path = "../../../../src-tauri/templates";
+    config.template_pack_path = "../../../src-tauri/templates";
     config.on_calib_failure = CALIB_ASK;
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;

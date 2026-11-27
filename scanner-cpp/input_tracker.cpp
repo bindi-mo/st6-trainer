@@ -15,6 +15,9 @@ namespace st6
     InputTracker::InputTracker()
     {
         templates_initialized_ = false;
+        control_icon_offset_set_p1_ = false;
+        control_icon_offset_set_p2_ = false;
+        anchor_position_set_ = false;
     }
 
     InputTracker::~InputTracker() {}
@@ -32,11 +35,40 @@ namespace st6
 
         // 既知のテンプレートセットを事前読み込みしてキャッシュ
         const std::vector<std::pair<std::string, std::string>> template_set = {
-            {"dir", "1"}, {"dir", "2"}, {"dir", "3"}, {"dir", "4"}, {"dir", "6"}, {"dir", "7"}, {"dir", "8"}, {"dir", "9"},
-            {"num", "0"}, {"num", "1"}, {"num", "2"}, {"num", "3"}, {"num", "4"}, {"num", "5"}, {"num", "6"}, {"num", "7"}, {"num", "8"}, {"num", "9"}, {"num", "F"}, {"num", "minus"},
-            {"btn_classic", "LP"}, {"btn_classic", "MP"}, {"btn_classic", "HP"}, {"btn_classic", "LK"}, {"btn_classic", "MK"}, {"btn_classic", "HK"},
-            {"btn_modern", "L"}, {"btn_modern", "M"}, {"btn_modern", "H"}, {"btn_modern", "SP"}, {"btn_modern", "AUTO"}, {"btn_modern", "DP"},
-            {"btn_classic", "classic"}, {"btn_modern", "modern"},
+            {"dir", "1"},
+            {"dir", "2"},
+            {"dir", "3"},
+            {"dir", "4"},
+            {"dir", "6"},
+            {"dir", "7"},
+            {"dir", "8"},
+            {"dir", "9"},
+            {"num", "0"},
+            {"num", "1"},
+            {"num", "2"},
+            {"num", "3"},
+            {"num", "4"},
+            {"num", "5"},
+            {"num", "6"},
+            {"num", "7"},
+            {"num", "8"},
+            {"num", "9"},
+            {"num", "F"},
+            {"num", "minus"},
+            {"btn_classic", "LP"},
+            {"btn_classic", "MP"},
+            {"btn_classic", "HP"},
+            {"btn_classic", "LK"},
+            {"btn_classic", "MK"},
+            {"btn_classic", "HK"},
+            {"btn_modern", "L"},
+            {"btn_modern", "M"},
+            {"btn_modern", "H"},
+            {"btn_modern", "SP"},
+            {"btn_modern", "AUTO"},
+            {"btn_modern", "DP"},
+            {"btn_classic", "classic"},
+            {"btn_modern", "modern"},
         };
 
         for (const auto &entry : template_set)
@@ -210,39 +242,103 @@ namespace st6
         return -1;
     }
 
-    ControlTypeResult InputTracker::detect_control_badge(const Mat &frame, double threshold, const std::string &player)
+    ControlTypeResult InputTracker::detect_control_badge(const Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos)
     {
         ControlTypeResult result;
         result.control_type = "";
         result.confidence = 0.0;
         result.resolved = false;
 
-        // 操作系バッジは画面上部付近に配置されていると仮定
-            // P1は画面左側、P2は画面右側の領域を検索
-            // 上部 1/3 の領域で、左右それぞれ半分を検索
-            int y_end = frame.rows / 3;
-            int x_mid = frame.cols / 2;
-        
-            Mat roi;
-            if (player == "P1") {
-                // P1: 左半分
-                roi = frame.rowRange(0, y_end).colRange(0, x_mid);
-            } else if (player == "P2") {
-                // P2: 右半分
-                roi = frame.rowRange(0, y_end).colRange(x_mid, frame.cols);
-            } else {
-                // フォールバック: 全体
-                roi = frame.rowRange(0, y_end);
-            }
-
-            cout << "[InputTracker] detect_control_badge for " << player 
-                 << ": roi=" << roi.cols << "x" << roi.rows 
-                 << " at (" << (player == "P1" ? 0 : x_mid) << ",0)" << endl;
-
         // §5.3: classic.png / modern.png は操作系分類器テンプレート（ボタングリフではない）
         // これらを明示的にマッチングして操作系を判定
-                Mat classic_tmpl = this->load_template("btn_classic", "classic");
-                Mat modern_tmpl = this->load_template("btn_modern", "modern");
+        // テンプレートの実サイズを ROI 決定に使用
+        Mat classic_tmpl = this->load_template("btn_classic", "classic");
+        Mat modern_tmpl = this->load_template("btn_modern", "modern");
+
+        cout << "[InputTracker] template load: classic=" << (classic_tmpl.empty() ? "EMPTY" : to_string(classic_tmpl.cols) + "x" + to_string(classic_tmpl.rows))
+             << " modern=" << (modern_tmpl.empty() ? "EMPTY" : to_string(modern_tmpl.cols) + "x" + to_string(modern_tmpl.rows)) << endl;
+
+        // 両テンプレートのうち大きい方のサイズをベースに、マッチング用の余裕を持たせた ROI サイズを採用
+        // ROI とテンプレートが同じサイズだと matchTemplate の試行位置が 1 か所になり、1px のずれで検出漏れするため
+        int badge_w = 0;
+        int badge_h = 0;
+        if (!classic_tmpl.empty())
+        {
+            badge_w = std::max(badge_w, classic_tmpl.cols);
+            badge_h = std::max(badge_h, classic_tmpl.rows);
+        }
+        if (!modern_tmpl.empty())
+        {
+            badge_w = std::max(badge_w, modern_tmpl.cols);
+            badge_h = std::max(badge_h, modern_tmpl.rows);
+        }
+        // テンプレートがロードできない場合はフォールバック値
+        if (badge_w == 0 || badge_h == 0)
+        {
+            badge_w = 48;
+            badge_h = 48;
+        }
+        // ROI をテンプレートより大きめに取り、位置ずれを吸収する
+        // const int roi_padding = 12;
+        // badge_w += 2 * roi_padding;
+        // badge_h += 2 * roi_padding;
+
+        // 操作系バッジ位置オフセット (upper_timer_top_edge アンカー基準)
+        // P1: x=-706, y=-27, P2: x=765, y=-27
+        int badge_x = 0;
+        int badge_y = 0;
+
+        if (anchor_position_set_)
+        {
+            // アンカー位置 + オフセットでバッジ位置を計算
+            if (player == "P1" && control_icon_offset_set_p1_)
+            {
+                badge_x = anchor_pos.x + control_icon_offset_p1_.x;
+                badge_y = anchor_pos.y + control_icon_offset_p1_.y;
+            }
+            else if (player == "P2" && control_icon_offset_set_p2_)
+            {
+                badge_x = anchor_pos.x + control_icon_offset_p2_.x;
+                badge_y = anchor_pos.y + control_icon_offset_p2_.y;
+            }
+        }
+
+        // バッジ位置をクランプ
+        int x_start = std::max(0, badge_x);
+        int y_start = std::max(0, badge_y);
+        int x_end = std::min(frame.cols, badge_x + badge_w);
+        int y_end = std::min(frame.rows, badge_y + badge_h);
+
+        Mat roi;
+        if (x_end > x_start && y_end > y_start)
+        {
+            roi = frame.rowRange(y_start, y_end).colRange(x_start, x_end);
+        }
+        else
+        {
+            // フォールバック: 画面上部 1/3
+            y_end = frame.rows / 3;
+            int x_mid = frame.cols / 2;
+            if (player == "P1")
+            {
+                roi = frame.rowRange(0, y_end).colRange(0, x_mid);
+            }
+            else if (player == "P2")
+            {
+                roi = frame.rowRange(0, y_end).colRange(x_mid, frame.cols);
+            }
+            else
+            {
+                roi = frame.rowRange(0, y_end);
+            }
+        }
+
+        cout << "[InputTracker] detect_control_badge for " << player
+             << ": roi=" << roi.cols << "x" << roi.rows
+             << " at (" << x_start << "," << y_start << ")"
+             << " anchor=(" << anchor_pos.x << "," << anchor_pos.y << ")"
+             << " badge_offset=(" << badge_x - anchor_pos.x << "," << badge_y - anchor_pos.y << ")"
+             << " badge_size=" << badge_w << "x" << badge_h << endl;
 
         double classic_conf = 0.0;
         double modern_conf = 0.0;
@@ -267,8 +363,8 @@ namespace st6
                 Point min_loc, max_loc;
                 minMaxLoc(result_mat, &min_val, &max_val, &min_loc, &max_loc);
                 classic_conf = max_val;
-                        if (classic_conf >= threshold)
-                            result.location = max_loc;
+                if (classic_conf >= threshold)
+                    result.location = max_loc;
             }
         }
 
@@ -292,10 +388,15 @@ namespace st6
                 Point min_loc, max_loc;
                 minMaxLoc(result_mat, &min_val, &max_val, &min_loc, &max_loc);
                 modern_conf = max_val;
-                        if (modern_conf >= threshold)
-                            result.location = max_loc;
+                if (modern_conf >= threshold)
+                    result.location = max_loc;
             }
         }
+
+        cout << "[InputTracker] badge match scores for " << player
+             << ": classic=" << classic_conf
+             << " modern=" << modern_conf
+             << " threshold=" << threshold << endl;
 
         // §5.3: どちらも閾値未満の場合は control_type は null（空文字）
         if (classic_conf < threshold && modern_conf < threshold)
@@ -303,14 +404,14 @@ namespace st6
             // フォールバック: 入力ボタングリフから操作系を推定
             // classic: LP/MP/HP/LK/MK/HK, modern: L/M/H/SP/AUTO/DP
             double fallback_threshold = threshold * 0.75;
-                    auto classic_btn_matches = this->match_templates(roi, "btn_classic", fallback_threshold, 6);
-                    auto modern_btn_matches = this->match_templates(roi, "btn_modern", fallback_threshold, 6);
+            auto classic_btn_matches = this->match_templates(roi, "btn_classic", fallback_threshold, 6);
+            auto modern_btn_matches = this->match_templates(roi, "btn_modern", fallback_threshold, 6);
 
             if (!modern_btn_matches.empty() && classic_btn_matches.empty())
             {
                 result.control_type = "modern";
                 result.confidence = modern_btn_matches[0].confidence;
-                        result.location = modern_btn_matches[0].location;
+                result.location = modern_btn_matches[0].location;
                 result.resolved = true;
                 return result;
             }
@@ -318,7 +419,7 @@ namespace st6
             {
                 result.control_type = "classic";
                 result.confidence = classic_btn_matches[0].confidence;
-                        result.location = classic_btn_matches[0].location;
+                result.location = classic_btn_matches[0].location;
                 result.resolved = true;
                 return result;
             }
@@ -330,7 +431,7 @@ namespace st6
         }
 
         // 両方検出された場合は信頼度の高い方を採用
-                // 位置情報も保存（キャラクター名ROI計算用）
+        // 位置情報も保存（キャラクター名ROI計算用）
         if (classic_conf >= modern_conf)
         {
             result.control_type = "classic";
@@ -346,9 +447,9 @@ namespace st6
         return result;
     }
 
-    ControlTypeResult InputTracker::resolve_control_type(const Mat &frame, double threshold, const std::string &player)
+    ControlTypeResult InputTracker::resolve_control_type(const Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos)
     {
-            return detect_control_badge(frame, threshold, player);
+        return detect_control_badge(frame, threshold, player, anchor_pos);
     }
 
     void InputTracker::set_control_type(const std::string &player, const std::string &control_type)
@@ -357,6 +458,35 @@ namespace st6
             control_type_p1_ = control_type;
         else if (player == "P2")
             control_type_p2_ = control_type;
+    }
+
+    void InputTracker::set_control_icon_offset(const std::string &player, int offset_x, int offset_y)
+    {
+        if (player == "P1")
+        {
+            control_icon_offset_p1_ = cv::Point(offset_x, offset_y);
+            control_icon_offset_set_p1_ = true;
+        }
+        else if (player == "P2")
+        {
+            control_icon_offset_p2_ = cv::Point(offset_x, offset_y);
+            control_icon_offset_set_p2_ = true;
+        }
+    }
+
+    cv::Point InputTracker::get_control_icon_offset(const std::string &player) const
+    {
+        if (player == "P1" && control_icon_offset_set_p1_)
+            return control_icon_offset_p1_;
+        if (player == "P2" && control_icon_offset_set_p2_)
+            return control_icon_offset_p2_;
+        return cv::Point(0, 0);
+    }
+
+    void InputTracker::set_anchor_position(const cv::Point &pos)
+    {
+        anchor_position_ = pos;
+        anchor_position_set_ = true;
     }
 
     InputRow InputTracker::read_input_row(const Mat &frame, int row_index, const std::string &player)

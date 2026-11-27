@@ -28,9 +28,12 @@ add_library(st6_scanner SHARED
     frame_meter.cpp
 )
 
-# Test executable
+# Test executables
 add_executable(test_scanner test_scanner.cpp)
 target_link_libraries(test_scanner PRIVATE st6_scanner)
+
+add_executable(test_round_detection test_round_detection.cpp)
+target_link_libraries(test_round_detection PRIVATE st6_scanner)
 
 # Configuring Include Directories
 target_include_directories(st6_scanner PRIVATE

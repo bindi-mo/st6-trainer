@@ -36,19 +36,30 @@ struct ScannerConfig
     int gauge_occluded_threshold = 10;
 
     // Calibration
-    CalibrationConfig calib_config;
+        CalibrationConfig calib_config = {
+            0.00,   // upper_band_y_start
+            0.25,   // upper_band_y_end
+            0.70,   // lower_band_y_start
+            1.00,   // lower_band_y_end
+            32,     // search_x_tolerance_px
+            0.60,   // confidence_threshold (lowered from 0.90 for better template matching)
+            0.10,   // prominence_threshold
+            2,      // max_dx_px
+            0.80,   // consensus_survival_min
+            2       // consensus_vote_window_px
+        };
 
     // Template thresholds
     double threshold_display = 0.85;
     double threshold_calibration = 0.90;
     double threshold_frame_meter = 0.90;
-    double threshold_input_glyph = 0.92;
-    double threshold_attack_property = 0.92;
+    double threshold_input_glyph = 0.90;
+    double threshold_attack_property = 0.90;
 
     // Round detection thresholds
     double hp_reset_low_threshold = 0.3;  // HP がこの値未満なら「ラウンド終了」とみなす（補完用）
     double hp_reset_high_threshold = 0.7; // HP がこの値を超えたら「ラウンド開始」とみなす（補完用）
-    int round_timer_gap_frames = 180;     // ラウンド間の最小フレーム間隔（3秒 @60fps、タイマーベース補完用）
+    int round_timer_gap_frames = 300;     // ラウンド間の最小フレーム間隔
     int round_duration_frames = 5940;     // 1ラウンドの想定フレーム数（99秒 @60fps）
 
     // Metadata
@@ -115,12 +126,24 @@ struct ScannerImpl
     vector<CharNameTemplate> round_logo_templates;
     bool round_logo_templates_loaded;
 
-    // Round detection state (Phase 5)
+    // Round detection state machine (Phase 5)
+    enum class RoundState
+    {
+        WAIT_ROUND_LOGO,    // round.png / final_round.png 待機（ラウンド番号表示）
+        WAIT_FIGHT_LOGO,    // fight.png 待機（対戦開始）
+        IN_BATTLE,          // 対戦中 - HP、ドライブ、入力を追跡
+        WAIT_NEXT_OR_END,   // ko.png 検出後：round.png/final_round.png(次ラウンド) または wins.png(対戦終了) 待機
+        MATCH_ENDED         // wins.png 検出：解析全終了
+    };
+
+    RoundState current_round_state;
+    bool match_ended;       // wins.png 検出で true になり解析を終了
+
     double prev_hp_p1;
     double prev_hp_p2;
     int round_index;
     bool round_initialized;
-    int last_reset_frame; // 前回のラウンドリセット検出フレーム（タイマーベース補完用）
+    int last_reset_frame; // 前回のラウンドリセット検出フレーム
 
     // Character name detection state
     bool character_names_detected;
@@ -131,10 +154,6 @@ struct ScannerImpl
     cv::Point ctrl_icon_loc_p1;
     cv::Point ctrl_icon_loc_p2;
 
-    // Early termination after round start (user request: stop after a few frames)
-    bool stop_analysis;
-    int frames_after_round_start;
-
     ScannerImpl() : fps(0), total_frames(0), current_frame(0),
                     calibration_done(false), top_y_offset_px(0), bottom_y_offset_px(0),
                     upper_confidence(0.0), lower_confidence(0.0),
@@ -144,15 +163,15 @@ struct ScannerImpl
                     frame_meter_detector_initialized(false),
                     char_templates_loaded(false),
                     round_logo_templates_loaded(false),
+                    current_round_state(RoundState::WAIT_ROUND_LOGO),
+                    match_ended(false),
                     prev_hp_p1(1.0), prev_hp_p2(1.0),
                     round_index(0),
                     round_initialized(false),
-                    last_reset_frame(0),
+                    last_reset_frame(-config.round_timer_gap_frames - 1),
                     character_names_detected(false),
                     detected_char_p1(""),
-                    detected_char_p2(""),
-                    stop_analysis(false),
-                    frames_after_round_start(0) {}
+                    detected_char_p2("") {}
 
     ~ScannerImpl()
     {
@@ -368,10 +387,6 @@ struct ScannerImpl
 
         round_logo_templates_loaded = true;
         cout << "[Scanner] load_round_logo_templates: Loaded " << round_logo_templates.size() << " round logo templates" << endl;
-        for (const auto &tmpl : round_logo_templates)
-        {
-            cout << "[Scanner] load_round_logo_templates:   template '" << tmpl.name << "' size=" << tmpl.template_img.cols << "x" << tmpl.template_img.rows << endl;
-        }
     }
 
     // Match round logo against templates (Phase 5)
@@ -511,12 +526,156 @@ struct ScannerImpl
         return match_single_template(gray_roi, "fight");
     }
 
+    // ラウンド番号ロゴ（round.png / final_round.png）を検出（マッチしたテンプレート名を返す、見つからなければ空文字）
+    // ROI はフレーム全体を対象とする（テンプレートマッチングで位置を特定）
+    string detect_round_number_logo(const Mat &frame) const
+    {
+        if (round_logo_templates.empty())
+        {
+            cout << "[Scanner] detect_round_number_logo: no templates loaded!" << endl;
+            return "";
+        }
+
+        Mat gray_frame;
+        if (frame.channels() == 3)
+            cvtColor(frame, gray_frame, COLOR_BGR2GRAY);
+        else
+            gray_frame = frame.clone();
+
+        double best_conf = 0.0;
+        string best_name;
+
+        for (const auto &tmpl : round_logo_templates)
+        {
+            // round と final_round のみ対象（fight, ko, time_over, wins は除外）
+            if (tmpl.name != "round" && tmpl.name != "final_round")
+                continue;
+
+            Mat gray_tmpl;
+            if (tmpl.template_img.channels() == 3)
+                cvtColor(tmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
+            else
+                gray_tmpl = tmpl.template_img.clone();
+
+            if (gray_tmpl.cols > gray_frame.cols || gray_tmpl.rows > gray_frame.rows)
+                continue;
+
+            Mat result;
+            matchTemplate(gray_frame, gray_tmpl, result, TM_CCOEFF_NORMED);
+            double min_val, max_val;
+            Point min_loc, max_loc;
+            minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
+
+            if (max_val > best_conf && max_val > 0.60)
+            {
+                best_conf = max_val;
+                best_name = tmpl.name;
+            }
+        }
+
+        return best_name;
+    }
+
+    // ラウンド終了ロゴ（ko.png / time_over.png）を検出（マッチしたテンプレート名を返す、見つからなければ空文字）
+    string detect_round_end_logo(const Mat &frame) const
+    {
+        if (round_logo_templates.empty())
+        {
+            cout << "[Scanner] detect_round_end_logo: no templates loaded!" << endl;
+            return "";
+        }
+
+        Mat gray_frame;
+        if (frame.channels() == 3)
+            cvtColor(frame, gray_frame, COLOR_BGR2GRAY);
+        else
+            gray_frame = frame.clone();
+
+        double best_conf = 0.0;
+        string best_name;
+
+        for (const auto &tmpl : round_logo_templates)
+        {
+            // ko と time_over のみ対象
+            if (tmpl.name != "ko" && tmpl.name != "time_over")
+                continue;
+
+            Mat gray_tmpl;
+            if (tmpl.template_img.channels() == 3)
+                cvtColor(tmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
+            else
+                gray_tmpl = tmpl.template_img.clone();
+
+            if (gray_tmpl.cols > gray_frame.cols || gray_tmpl.rows > gray_frame.rows)
+                continue;
+
+            Mat result;
+            matchTemplate(gray_frame, gray_tmpl, result, TM_CCOEFF_NORMED);
+            double min_val, max_val;
+            Point min_loc, max_loc;
+            minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
+
+            if (max_val > best_conf && max_val > 0.60)
+            {
+                best_conf = max_val;
+                best_name = tmpl.name;
+            }
+        }
+
+        return best_name;
+    }
+
+    // 対戦終了ロゴ（wins.png）を検出（ROI: x=720, y=906、スコアを返す、見つからなければ -1）
+    double detect_wins_logo(const Mat &frame, int roi_x, int roi_y) const
+    {
+        int w = 0, h = 0;
+        if (!get_template_size("wins", w, h) || w <= 0 || h <= 0)
+        {
+            cout << "[Scanner] detect_wins_logo: wins template not found or invalid size" << endl;
+            return -1.0;
+        }
+
+        const int margin = 50;
+        int x_start = std::max(0, roi_x - margin);
+        int y_start = std::max(0, roi_y - margin);
+        int x_end = std::min(frame.cols, roi_x + w + margin);
+        int y_end = std::min(frame.rows, roi_y + h + margin);
+        if (x_start >= x_end || y_start >= y_end)
+            return -1.0;
+
+        Mat roi = frame.rowRange(y_start, y_end).colRange(x_start, x_end);
+        if (roi.empty())
+            return -1.0;
+
+        Mat gray_roi;
+        if (roi.channels() == 3)
+            cvtColor(roi, gray_roi, COLOR_BGR2GRAY);
+        else
+            gray_roi = roi.clone();
+
+        return match_single_template(gray_roi, "wins");
+    }
+
     // 毎フレームのラウンド検出（telemetry / all 共通）
+    // ステートマシンベースのラウンド検出ロジック
     // 戻り値: ラウンドリセット（round_index インクリメント）が発生したら true
+    // match_ended が true になった場合、解析を終了する
     bool update_round_state(const Mat &frame, double hp_p1, double hp_p2, int *hp_reset_out)
     {
         if (hp_reset_out)
             *hp_reset_out = 0;
+
+        // テンプレートがロードされていればロードする
+        if (!round_logo_templates_loaded)
+        {
+            load_round_logo_templates();
+        }
+
+        // MATCH_ENDED 状態では何もしない
+        if (current_round_state == RoundState::MATCH_ENDED)
+        {
+            return false;
+        }
 
         if (!round_initialized)
         {
@@ -524,66 +683,110 @@ struct ScannerImpl
             prev_hp_p2 = hp_p2;
             round_initialized = true;
             last_reset_frame = current_frame;
-            // ラウンド1は最初の有効フレームから開始
+            // 初期状態は WAIT_ROUND_LOGO（ラウンド番号ロゴを待機）
+            current_round_state = RoundState::WAIT_ROUND_LOGO;
             return false;
         }
 
         int frames_since_reset = current_frame - last_reset_frame;
 
-        // タイマーベース: 99秒（5940フレーム）経過でラウンド終了と判定
-        bool timer_expired = (frames_since_reset >= config.round_duration_frames);
-
-        // HPリセット補完: HP が低値から高値にジャンプした場合
-        bool hp_reset_p1 = (prev_hp_p1 < config.hp_reset_low_threshold && hp_p1 > config.hp_reset_high_threshold);
-        bool hp_reset_p2 = (prev_hp_p2 < config.hp_reset_low_threshold && hp_p2 > config.hp_reset_high_threshold);
-        bool hp_reset_detected = hp_reset_p1 || hp_reset_p2;
-
-        // ラウンド開始ロゴ検出: fight.png（ユーザー指定位置 x=529, y=370、サイズはテンプレートから動的取得）
-        double fight_conf = detect_fight_logo(frame, 529, 370);
-        bool is_round_start_logo = (fight_conf > 0.60);
-
-        // ラウンド終了ロゴ検出: 既存の全テンプレートマッチング（ko / time_over）
-        string round_logo = match_round_logo(frame, 0, frame.cols, 0, frame.rows);
-        bool is_round_end_logo = (round_logo == "ko" || round_logo == "time_over");
-
         // 最小間隔チェック（誤検出防止）
         bool min_interval_passed = (frames_since_reset >= config.round_timer_gap_frames);
 
-        bool reset = false;
+        // デバッグ: 状態とテンプレートロード状況を出力（最初の10フレームと100フレームごと）
+        if (current_frame < 10 || current_frame % 100 == 0)
+        {
+            cout << "[Scanner] Frame " << current_frame
+                 << " state=" << static_cast<int>(current_round_state)
+                 << " round_index=" << round_index
+                 << " templates_loaded=" << round_logo_templates.size()
+                 << " frames_since_reset=" << frames_since_reset
+                 << " min_interval=" << min_interval_passed << endl;
+        }
 
-        // ラウンド開始ロゴ（fight.png）: ラウンドが始まったので round_index をインクリメント
-        if (is_round_start_logo && min_interval_passed)
+        switch (current_round_state)
         {
-            round_index++; // ラウンド開始（0→1→2→3…）
-            cout << "[Scanner] Round start logo detected: fight"
-                 << " at frame " << current_frame
-                 << " (round " << round_index << " started)" << endl;
+        case RoundState::WAIT_ROUND_LOGO:
+        {
+            // round.png / final_round.png を検出したら WAIT_FIGHT_LOGO へ
+            string round_logo = detect_round_number_logo(frame);
+            if (!round_logo.empty() && min_interval_passed)
+            {
+                current_round_state = RoundState::WAIT_FIGHT_LOGO;
+                cout << "[Scanner] Round number logo detected: " << round_logo
+                     << " at frame " << current_frame
+                     << " -> waiting for fight" << endl;
+            }
+            break;
         }
-        // ラウンド終了ロゴ: ラウンド終了を検知（round_index は開始時にカウントアップするため変更しない）
-        else if (is_round_end_logo && min_interval_passed)
+
+        case RoundState::WAIT_FIGHT_LOGO:
         {
-            last_reset_frame = current_frame;
-            reset = true;
-            cout << "[Scanner] Round end logo detected: " << round_logo
-                 << " at frame " << current_frame
-                 << " (round " << round_index << " ended)" << endl;
+            // fight.png を検出したら IN_BATTLE へ（round_index インクリメント）
+            double fight_conf = detect_fight_logo(frame, 529, 370);
+            if (fight_conf > 0.60 && min_interval_passed)
+            {
+                round_index++;
+                last_reset_frame = current_frame;
+                current_round_state = RoundState::IN_BATTLE;
+                cout << "[Scanner] Fight logo detected at frame " << current_frame
+                     << " (round " << round_index << " started)" << endl;
+            }
+            break;
         }
-        // タイマーまたはHPリセットでラウンドリセット（round_index は開始時にカウントアップするため変更しない）
-        else if ((timer_expired || hp_reset_detected) && min_interval_passed)
+
+        case RoundState::IN_BATTLE:
         {
-            last_reset_frame = current_frame;
-            reset = true;
-            cout << "[Scanner] Round reset detected at frame " << current_frame
-                 << " (round " << round_index
-                 << " (timer=" << timer_expired << ", hp_reset=" << hp_reset_detected << ")" << endl;
+            // ko.png / time_over.png を検出したら WAIT_NEXT_OR_END へ
+            string round_end_logo = detect_round_end_logo(frame);
+            if (!round_end_logo.empty() && min_interval_passed)
+            {
+                current_round_state = RoundState::WAIT_NEXT_OR_END;
+                last_reset_frame = current_frame;
+                cout << "[Scanner] Round end logo detected: " << round_end_logo
+                     << " at frame " << current_frame
+                     << " (round " << round_index << " ended)" << endl;
+            }
+            break;
+        }
+
+        case RoundState::WAIT_NEXT_OR_END:
+        {
+            // round.png / final_round.png を検出したら次のラウンドへ（WAIT_FIGHT_LOGO へ）
+            string round_logo = detect_round_number_logo(frame);
+            if (!round_logo.empty() && min_interval_passed)
+            {
+                current_round_state = RoundState::WAIT_FIGHT_LOGO;
+                cout << "[Scanner] Next round logo detected: " << round_logo
+                     << " at frame " << current_frame
+                     << " -> waiting for fight (round " << round_index + 1 << ")" << endl;
+            }
+            // wins.png を検出したら MATCH_ENDED（解析全終了）
+            else
+            {
+                double wins_conf = detect_wins_logo(frame, 720, 906);
+                if (wins_conf > 0.60 && min_interval_passed)
+                {
+                    current_round_state = RoundState::MATCH_ENDED;
+                    match_ended = true;
+                    cout << "[Scanner] Wins logo detected at frame " << current_frame
+                         << " -> match ended" << endl;
+                }
+            }
+            break;
+        }
+
+        case RoundState::MATCH_ENDED:
+        {
+            // 何もしない（解析終了）
+            break;
+        }
         }
 
         prev_hp_p1 = hp_p1;
         prev_hp_p2 = hp_p2;
 
-        if (reset && hp_reset_out)
-            *hp_reset_out = 1;
-        return reset;
+        return false;
     }
 
     // Match character name against templates (Phase 5)
@@ -627,7 +830,7 @@ struct ScannerImpl
             Point min_loc, max_loc;
             minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
 
-            cout << "[Scanner] match_character_name: template=" << ctmpl.name << " conf=" << max_val << endl;
+            //cout << "[Scanner] match_character_name: template=" << ctmpl.name << " conf=" << max_val << endl;
 
             if (max_val > best_conf && max_val > 0.10)
             {
@@ -641,78 +844,6 @@ struct ScannerImpl
 
     // Detect Y offsets from real gauge positions (Phase 5)
     // Scans the first valid frame to find the actual Y positions of HP and SA gauges
-    void detect_y_offsets(const Mat &frame)
-    {
-        Mat hsv;
-        if (frame.channels() == 3)
-            cvtColor(frame, hsv, COLOR_BGR2HSV);
-        else
-            return;
-
-        // Scan upper band for HP gauge (green/yellow)
-        Mat upper_roi = hsv.rowRange(0, static_cast<int>(hsv.rows * 0.25));
-        Mat hp_mask;
-        inRange(upper_roi, Scalar(40, 50, 50), Scalar(90, 255, 255), hp_mask);
-
-        // Find rows with significant HP color
-        int hp_top = -1, hp_bottom = -1;
-        for (int y = 0; y < hp_mask.rows; y++)
-        {
-            double row_mean = mean(hp_mask.row(y))[0] / 255.0;
-            if (row_mean > 0.01)
-            {
-                if (hp_top == -1)
-                    hp_top = y;
-                hp_bottom = y;
-            }
-        }
-
-        // Scan lower band for SA gauge (blue)
-        int lower_start = static_cast<int>(hsv.rows * 0.70);
-        Mat lower_roi = hsv.rowRange(lower_start, hsv.rows);
-        Mat sa_mask;
-        inRange(lower_roi, Scalar(100, 50, 50), Scalar(130, 255, 255), sa_mask);
-
-        int sa_top = -1, sa_bottom = -1;
-        for (int y = 0; y < sa_mask.rows; y++)
-        {
-            double row_mean = mean(sa_mask.row(y))[0] / 255.0;
-            if (row_mean > 0.01)
-            {
-                if (sa_top == -1)
-                    sa_top = y;
-                sa_bottom = y;
-            }
-        }
-
-        // Set Y offsets based on detected gauge positions
-        if (hp_top != -1)
-        {
-            top_y_offset_px = hp_top;
-            upper_confidence = 0.9;
-        }
-        else
-        {
-            top_y_offset_px = 0;
-            upper_confidence = 0.5;
-        }
-
-        if (sa_top != -1)
-        {
-            bottom_y_offset_px = lower_start + sa_top;
-            lower_confidence = 0.9;
-        }
-        else
-        {
-            bottom_y_offset_px = lower_start;
-            lower_confidence = 0.5;
-        }
-
-        cout << "[Scanner] Y offset detection: top_y=" << top_y_offset_px
-             << " bottom_y=" << bottom_y_offset_px
-             << " (upper_conf=" << upper_confidence << ", lower_conf=" << lower_confidence << ")" << endl;
-    }
-
     // Perform calibration on first frame
     bool perform_calibration()
     {
@@ -809,52 +940,45 @@ struct ScannerImpl
             current_frame = 0;
         }
 
-        cout << "[Scanner] Starting simplified calibration..." << endl;
+        cout << "[Scanner] Starting anchor-based calibration..." << endl;
 
-        // Simplified calibration: detect HUD presence and estimate Y offsets
-        if (first_frame.empty())
+        // Initialize Calibration class with template pack path and config
+        if (!calibration)
         {
-            g_last_error = "First frame is empty";
-            return false;
+            calibration = make_unique<Calibration>(template_pack_path, config.calib_config);
         }
 
-        // Convert to HSV for color detection
-        cv::Mat hsv;
-        if (first_frame.channels() == 3)
+        // Load anchor templates
+        if (!calibration->load_templates())
         {
-            cv::cvtColor(first_frame, hsv, cv::COLOR_BGR2HSV);
-        }
-        else
-        {
-            g_last_error = "First frame is not color";
-            return false;
-        }
-
-        // Detect HP gauge (typically green/yellow in upper portion)
-        cv::Mat hp_region = hsv.rowRange(0, static_cast<int>(hsv.rows * 0.25));
-        cv::Mat hp_mask;
-        cv::inRange(hp_region, cv::Scalar(40, 50, 50), cv::Scalar(180, 255, 255), hp_mask);
-        double hp_mean = cv::mean(hp_mask)[0] / 255.0;
-
-        // Detect SA gauge (typically blue in lower portion)
-        cv::Mat sa_region = hsv.rowRange(static_cast<int>(hsv.rows * 0.70), hsv.rows);
-        cv::Mat sa_mask;
-        cv::inRange(sa_region, cv::Scalar(100, 50, 50), cv::Scalar(130, 255, 255), sa_mask);
-        double sa_mean = cv::mean(sa_mask)[0] / 255.0;
-
-        cout << "[Scanner] HUD detection: hp_region_mean=" << hp_mean
-             << " sa_region_mean=" << sa_mean << endl;
-
-        // Check if HUD is present
-        if (hp_mean < 0.01 && sa_mean < 0.01)
-        {
-            g_last_error = "E_HUD_ABSENT: No HUD detected (hp_mean=" + to_string(hp_mean) + ", sa_mean=" + to_string(sa_mean) + ")";
+            g_last_error = "Failed to load calibration anchor templates";
             cout << "[Scanner] Error: " << g_last_error << endl;
             return false;
         }
 
-        // Phase 5: Detect Y offsets from real gauge positions
-        detect_y_offsets(first_frame);
+        // Calibrate upper HUD (HP/Drive/Timer/Names)
+        CalibrationResult upper_result = calibration->calibrate_upper(first_frame);
+        if (!upper_result.upper_success)
+        {
+            g_last_error = "E_CALIB_UPPER_FAILED: " + upper_result.error_message;
+            cout << "[Scanner] Error: " << g_last_error << endl;
+            return false;
+        }
+
+        // Calibrate lower HUD (SA/FrameMeter)
+        CalibrationResult lower_result = calibration->calibrate_lower(first_frame);
+        if (!lower_result.lower_success)
+        {
+                g_last_error = "E_CALIB_LOWER_FAILED: " + lower_result.error_message;
+            cout << "[Scanner] Error: " << g_last_error << endl;
+            return false;
+        }
+
+        // Store calibration results
+        top_y_offset_px = upper_result.top_y_offset_px;
+        bottom_y_offset_px = lower_result.bottom_y_offset_px;
+        upper_confidence = upper_result.upper_confidence;
+        lower_confidence = lower_result.lower_confidence;
 
         // Phase 5: Load character name templates
         load_char_name_templates();
@@ -863,9 +987,9 @@ struct ScannerImpl
         load_round_logo_templates();
 
         calibration_done = true;
-        cout << "[Scanner] Simplified calibration complete: top_y=" << top_y_offset_px
+        cout << "[Scanner] Anchor-based calibration complete: top_y=" << top_y_offset_px
              << " bottom_y=" << bottom_y_offset_px
-             << " (hp_mean=" << hp_mean << ", sa_mean=" << sa_mean << ")" << endl;
+             << " (upper_conf=" << upper_confidence << ", lower_conf=" << lower_confidence << ")" << endl;
 
         return true;
     }
@@ -1104,18 +1228,10 @@ extern "C"
             snprintf(out->character_name_p1, sizeof(out->character_name_p1), "%s", char_p1.c_str());
             snprintf(out->character_name_p2, sizeof(out->character_name_p2), "%s", char_p2.c_str());
 
-            // Store detected character names for early termination
+            // Store detected character names
             impl->detected_char_p1 = char_p1;
             impl->detected_char_p2 = char_p2;
             impl->character_names_detected = (!char_p1.empty() && !char_p2.empty());
-
-            // Early termination: stop analysis after character names detected
-            if (impl->character_names_detected)
-            {
-                impl->stop_analysis = true;
-                impl->frames_after_round_start = 0;
-                cout << "[Scanner] Character names detected from first frame. Will stop after 5 more frames." << endl;
-            }
 
             // Control types will be resolved after input tracker is initialized below
             snprintf(out->control_type_p1, sizeof(out->control_type_p1), "");
@@ -1158,9 +1274,15 @@ extern "C"
 
             // Resolve control types from classic.png/modern.png classifier templates (Phase 6)
             // Must be after input_tracker is initialized
+            // Set control icon offsets (upper_timer_top_edge アンカー基準)
+            // P1: x=-706, y=-27, P2: x=765, y=-27
+            impl->input_tracker->set_control_icon_offset("P1", -706, -27);
+            impl->input_tracker->set_control_icon_offset("P2", 765, -27);
+            // Set anchor position (upper_timer_top_edge detected location)
+            impl->input_tracker->set_anchor_position(cv::Point(anchor_x, anchor_y));
             // Pass player parameter to search in player-specific regions
-            auto ctrl_p1 = impl->input_tracker->resolve_control_type(impl->first_frame, impl->config.threshold_input_glyph, "P1");
-            auto ctrl_p2 = impl->input_tracker->resolve_control_type(impl->first_frame, impl->config.threshold_input_glyph, "P2");
+            auto ctrl_p1 = impl->input_tracker->resolve_control_type(impl->first_frame, impl->config.threshold_input_glyph, "P1", cv::Point(anchor_x, anchor_y));
+            auto ctrl_p2 = impl->input_tracker->resolve_control_type(impl->first_frame, impl->config.threshold_input_glyph, "P2", cv::Point(anchor_x, anchor_y));
             impl->input_tracker->set_control_type("P1", ctrl_p1.control_type);
             impl->input_tracker->set_control_type("P2", ctrl_p2.control_type);
 
@@ -1194,20 +1316,21 @@ extern "C"
                 cout << "[Scanner] Gauge detector initialized" << endl;
             }
 
-            // Initialize frame meter detector (Phase 4)
+            // Initialize frame meter detector (Phase 4) - fixed position per user spec
             if (!impl->frame_meter_detector_initialized)
             {
                 impl->frame_meter_detector = make_unique<FrameMeterDetector>();
                 FrameMeterConfig fmc;
                 fmc.latch_frames = impl->config.fm_latch_frames;
                 fmc.threshold = impl->config.threshold_frame_meter;
-                fmc.roi_y_start = static_cast<int>(impl->config.canonical_height * 0.70);
-                fmc.roi_y_end = impl->config.canonical_height;
+                // Frame meter fixed position: P1 x=356, y=799, w=1206, h=32
+                fmc.roi_y_start = 799;
+                fmc.roi_y_end = 799 + 32;  // y + height
                 impl->frame_meter_detector->set_config(fmc);
                 impl->frame_meter_detector->set_template_pack_path(impl->template_pack_path);
                 impl->frame_meter_detector->init_templates();
                 impl->frame_meter_detector_initialized = true;
-                cout << "[Scanner] Frame meter detector initialized" << endl;
+                cout << "[Scanner] Frame meter detector initialized (fixed ROI: y=799-831)" << endl;
             }
 
             // Attack property locale (Phase 4)
@@ -1356,14 +1479,18 @@ extern "C"
             out->round_index = impl->round_index;
             out->hp_reset = 0;
 
-            // Gauge detection (Phase 4)
+            // Gauge detection (Phase 4) - use calibrated offsets
+            // top_y_offset_px = upper_timer_top_edge の絶対Y位置 (例: 80)
+            // HPゲージは y=14 相対 (絶対 94)、Driveゲージは y=68 相対 (絶対 148)
+            // gauge_detector は上部バンドを4分割し、Q1をHP、Q2をDriveとして使用するため、
+            // HPゲージがQ1に、DriveゲージがQ2に入るようバンドを設定
             double hp_p1 = 1.0, hp_p2 = 1.0;
             if (impl->gauge_detector && impl->gauge_detector_initialized)
             {
-                int upper_y_start = 0;
-                int upper_y_end = static_cast<int>(impl->config.canonical_height * 0.25);
-                int lower_y_start = static_cast<int>(impl->config.canonical_height * 0.70);
-                int lower_y_end = static_cast<int>(impl->config.canonical_height);
+                int upper_y_start = std::max(0, impl->top_y_offset_px - 10);  // タイマー上端の少し上から開始
+                int upper_y_end = impl->top_y_offset_px + 160;  // HP/Driveゲージを含むよう拡張
+                int lower_y_start = impl->config.canonical_height + impl->bottom_y_offset_px;  // Calibrated lower HUD boundary (bottom_y_offset_px is negative)
+                int lower_y_end = impl->config.canonical_height;
 
                 FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame, upper_y_start, upper_y_end, lower_y_start, lower_y_end);
 
@@ -1423,11 +1550,18 @@ extern "C"
             out->hp_p1 = hp_p1;
             out->hp_p2 = hp_p2;
 
-            // Phase 5: Round detection via timer (99秒カウントダウン) + HP reset 補完 + ラウンドロゴ検出
+            // Phase 5: Round detection via state machine
             int hp_reset_flag = 0;
             impl->update_round_state(frame, hp_p1, hp_p2, &hp_reset_flag);
             if (hp_reset_flag)
                 out->hp_reset = 1;
+
+            // MATCH_ENDED 状態なら解析を終了
+            if (impl->match_ended)
+            {
+                cout << "[Scanner] Match ended. Stopping telemetry." << endl;
+                return 0;
+            }
 
             out->quality_flags_count = std::min(out->quality_flags_count, 16);
 
@@ -1641,6 +1775,12 @@ extern "C"
                 return 0; // No move events yet
             }
 
+            // MATCH_ENDED 状態なら解析を終了
+            if (impl->match_ended)
+            {
+                return 0; // End of video
+            }
+
             // フレームを読み込む (telemetry と同じストリームを共有)
             Mat frame;
             if (!impl->cap.read(frame) || frame.empty())
@@ -1773,16 +1913,11 @@ extern "C"
                 return -1;
             }
 
-            // Early termination: stop analysis after round start + a few frames
-            if (impl->stop_analysis)
+            // MATCH_ENDED 状態なら解析を終了
+            if (impl->match_ended)
             {
-                impl->frames_after_round_start++;
-                if (impl->frames_after_round_start >= 5)
-                {
-                    cout << "[Scanner] Early termination: stopping analysis after round start + "
-                         << impl->frames_after_round_start << " frames" << endl;
-                    return 0; // End of video
-                }
+                cout << "[Scanner] Match ended. Stopping analysis." << endl;
+                return 0; // End of video
             }
 
             // フレームを読み込む（1パスで1フレームのみ）
@@ -1834,10 +1969,10 @@ extern "C"
             double hp_p1 = 1.0, hp_p2 = 1.0;
             if (impl->gauge_detector && impl->gauge_detector_initialized)
             {
-                int upper_y_start = 0;
-                int upper_y_end = static_cast<int>(impl->config.canonical_height * 0.25);
-                int lower_y_start = static_cast<int>(impl->config.canonical_height * 0.70);
-                int lower_y_end = static_cast<int>(impl->config.canonical_height);
+                int upper_y_start = std::max(0, impl->top_y_offset_px - 10);  // タイマー上端の少し上から開始
+                int upper_y_end = impl->top_y_offset_px + 160;  // HP/Driveゲージを含むよう拡張
+                int lower_y_start = impl->config.canonical_height + impl->bottom_y_offset_px;  // Calibrated lower HUD boundary (bottom_y_offset_px is negative)
+                int lower_y_end = impl->config.canonical_height;
 
                 FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame, upper_y_start, upper_y_end, lower_y_start, lower_y_end);
 
@@ -1902,6 +2037,13 @@ extern "C"
                 telemetry_out->hp_reset = 1;
 
             telemetry_out->quality_flags_count = std::min(telemetry_out->quality_flags_count, 16);
+
+            // MATCH_ENDED 状態なら解析を終了
+            if (impl->match_ended)
+            {
+                cout << "[Scanner] Match ended. Stopping analysis." << endl;
+                return 0;
+            }
 
             // ---- Input Event (入力トラッキング) ----
             memset(input_out, 0, sizeof(InputEvent));

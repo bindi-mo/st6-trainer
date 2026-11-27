@@ -72,10 +72,20 @@ namespace st6
 
         // 操作系（classic/modern）を判定（1回のみ実行）
                 // player: "P1" または "P2" - プレイヤーごとに画面左右の領域を検索
-                ControlTypeResult resolve_control_type(const cv::Mat &frame, double threshold, const std::string &player);
+                // anchor_pos: upper_timer_top_edge アンカーの絶対座標
+                ControlTypeResult resolve_control_type(const cv::Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos = cv::Point(0, 0));
 
         // 操作系を設定（resolve_control_type の結果を保存）
         void set_control_type(const std::string &player, const std::string &control_type);
+
+        // 操作系バッジ位置オフセットを設定 (upper_timer_top_edge アンカー基準)
+        void set_control_icon_offset(const std::string &player, int offset_x, int offset_y);
+
+        // 操作系バッジ位置オフセットを取得
+        cv::Point get_control_icon_offset(const std::string &player) const;
+
+        // upper_timer_top_edge アンカー位置を設定 (絶対座標)
+        void set_anchor_position(const cv::Point &pos);
 
         // 1フレーム分の入力履歴を読み取り
         InputRow read_input_row(const cv::Mat &frame, int row_index, const std::string &player);
@@ -98,6 +108,16 @@ namespace st6
         std::string control_type_p1_;
         std::string control_type_p2_;
 
+        // 操作系バッジ位置オフセット (upper_timer_top_edge アンカー基準)
+        cv::Point control_icon_offset_p1_;
+        cv::Point control_icon_offset_p2_;
+        bool control_icon_offset_set_p1_;
+        bool control_icon_offset_set_p2_;
+
+        // upper_timer_top_edge アンカー位置 (絶対座標)
+        cv::Point anchor_position_;
+        bool anchor_position_set_;
+
         // テンプレート画像を読み込み (キャッシュから取得)
         cv::Mat load_template(const std::string &subdir, const std::string &name);
 
@@ -117,8 +137,8 @@ namespace st6
         // カウンター値を読み取り（数字テンプレート使用）
         int read_counter(const cv::Mat &roi);
 
-        // 操作系バッジを検出
-                ControlTypeResult detect_control_badge(const cv::Mat &frame, double threshold, const std::string &player);
+        // 操作系バッジを検出 (anchor_pos: upper_timer_top_edge アンカー位置)
+                ControlTypeResult detect_control_badge(const cv::Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos);
 
         // 状態マシン用
         InputSegment current_segment_;
