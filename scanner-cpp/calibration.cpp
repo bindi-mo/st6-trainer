@@ -69,8 +69,6 @@ bool Calibration::load_templates() {
         return false;
     }
 
-    std::cout << "[Calibration] Loaded " << upper_templates_.size() << " upper anchors, "
-              << lower_templates_.size() << " lower anchors" << std::endl;
     return true;
 }
 
@@ -178,15 +176,6 @@ AnchorMatch Calibration::match_anchor(const cv::Mat& frame, const cv::Mat& ancho
     bool dx_ok = std::abs(result.dx) <= config_.max_dx_px;
 
     result.accepted = conf_ok && prom_ok && dx_ok;
-
-    std::cout << "[Calibration] Anchor match: conf=" << result.confidence
-              << " prom=" << result.prominence
-              << " dx=" << result.dx
-              << " y_offset=" << result.y_offset
-              << " accepted=" << (result.accepted ? "YES" : "NO")
-              << " (conf>=" << config_.confidence_threshold << ": " << (conf_ok ? "Y" : "N")
-              << ", prom>=" << config_.prominence_threshold << ": " << (prom_ok ? "Y" : "N")
-              << ", |dx|<=" << config_.max_dx_px << ": " << (dx_ok ? "Y" : "N") << ")" << std::endl;
 
     return result;
 }

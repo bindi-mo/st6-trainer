@@ -152,6 +152,18 @@ struct ScannerImpl
     cv::Point ctrl_icon_loc_p1;
     cv::Point ctrl_icon_loc_p2;
 
+        // First round detection state (300 frames after fight.png for round 1)
+        int first_round_detection_frames;
+        bool first_round_detection_done;
+        string pending_char_p1;
+        string pending_char_p2;
+        string pending_control_type_p1;
+        string pending_control_type_p2;
+        double best_char_conf_p1;
+        double best_char_conf_p2;
+        double best_ctrl_conf_p1;
+        double best_ctrl_conf_p2;
+
     ScannerImpl() : fps(0), total_frames(0), current_frame(0),
                     calibration_done(false), top_y_offset_px(0), bottom_y_offset_px(0),
                     upper_confidence(0.0), lower_confidence(0.0),
@@ -169,7 +181,17 @@ struct ScannerImpl
                     last_reset_frame(-config.round_timer_gap_frames - 1),
                     character_names_detected(false),
                     detected_char_p1(""),
-                    detected_char_p2("") {}
+                        detected_char_p2(""),
+                        first_round_detection_frames(0),
+                        first_round_detection_done(false),
+                        pending_char_p1(""),
+                        pending_char_p2(""),
+                        pending_control_type_p1(""),
+                        pending_control_type_p2(""),
+                        best_char_conf_p1(0.0),
+                        best_char_conf_p2(0.0),
+                        best_ctrl_conf_p1(0.0),
+                        best_ctrl_conf_p2(0.0) {}
 
     ~ScannerImpl()
     {
@@ -733,6 +755,172 @@ struct ScannerImpl
 
         case RoundState::IN_BATTLE:
         {
+                    // First round (round_index == 1): 300-frame detection window for character names and control types
+                    if (round_index == 1 && !first_round_detection_done)
+                    {
+                        // Ensure input tracker is initialized
+                        if (input_tracker_initialized && input_tracker)
+                        {
+                            // Detect character names
+                            // P1: 左端基準
+                            int char_p1_x_start = std::max(0, ctrl_icon_loc_p1.x - 706);
+                                                        int char_p1_x_end = std::min(frame.cols, char_p1_x_start + 192);
+                                                        int char_p1_y_start = std::max(0, ctrl_icon_loc_p1.y - 27);
+                                                        int char_p1_y_end = std::min(frame.rows, char_p1_y_start + 20);
+
+                            // P2: 右端基準（テンプレート幅を引いて左端を計算）
+                            int char_p2_y_start = char_p1_y_start;
+                            int char_p2_y_end = char_p1_y_end;
+
+                            // Try each template for P2 to find best match
+                            string best_p2_name;
+                            double best_p2_conf = 0.0;
+                            int best_p2_x_start = 0, best_p2_x_end = 0;
+
+                            for (const auto &ctmpl : char_templates)
+                            {
+                                int tmpl_width = ctmpl.template_img.cols;
+                                                            // P2: 画面右端基準（テンプレート幅を引いて左端を計算）
+                                                            int p2_x_end = frame.cols;
+                                                            int p2_x_start = std::max(0, p2_x_end - tmpl_width);
+
+                                Mat roi = frame.rowRange(char_p2_y_start, char_p2_y_end).colRange(p2_x_start, p2_x_end);
+                                if (roi.empty())
+                                    continue;
+
+                                Mat gray_roi;
+                                if (roi.channels() == 3)
+                                    cvtColor(roi, gray_roi, COLOR_BGR2GRAY);
+                                else
+                                    gray_roi = roi.clone();
+
+                                Mat gray_tmpl;
+                                if (ctmpl.template_img.channels() == 3)
+                                    cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
+                                else
+                                    gray_tmpl = ctmpl.template_img.clone();
+
+                                double scale = static_cast<double>(gray_roi.rows) / static_cast<double>(gray_tmpl.rows);
+                                Mat resized_tmpl;
+                                resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
+
+                                if (resized_tmpl.cols > gray_roi.cols || resized_tmpl.rows > gray_roi.rows)
+                                    continue;
+
+                                Mat result;
+                                matchTemplate(gray_roi, resized_tmpl, result, TM_CCOEFF_NORMED);
+                                double min_val, max_val;
+                                Point min_loc, max_loc;
+                                minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
+
+                                if (max_val > best_p2_conf && max_val > 0.10)
+                                {
+                                    best_p2_conf = max_val;
+                                    best_p2_name = ctmpl.name;
+                                    best_p2_x_start = p2_x_start;
+                                    best_p2_x_end = p2_x_end;
+                                }
+                            }
+
+                            // P1 character name detection
+                            Mat roi_p1 = frame.rowRange(char_p1_y_start, char_p1_y_end).colRange(char_p1_x_start, char_p1_x_end);
+                            if (!roi_p1.empty())
+                            {
+                                Mat gray_roi_p1;
+                                if (roi_p1.channels() == 3)
+                                    cvtColor(roi_p1, gray_roi_p1, COLOR_BGR2GRAY);
+                                else
+                                    gray_roi_p1 = roi_p1.clone();
+
+                                for (const auto &ctmpl : char_templates)
+                                {
+                                    Mat gray_tmpl;
+                                    if (ctmpl.template_img.channels() == 3)
+                                        cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
+                                    else
+                                        gray_tmpl = ctmpl.template_img.clone();
+
+                                    double scale = static_cast<double>(gray_roi_p1.rows) / static_cast<double>(gray_tmpl.rows);
+                                    Mat resized_tmpl;
+                                    resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
+
+                                    if (resized_tmpl.cols > gray_roi_p1.cols || resized_tmpl.rows > gray_roi_p1.rows)
+                                        continue;
+
+                                    Mat result;
+                                    matchTemplate(gray_roi_p1, resized_tmpl, result, TM_CCOEFF_NORMED);
+                                    double min_val, max_val;
+                                    Point min_loc, max_loc;
+                                    minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
+
+                                    if (max_val > best_char_conf_p1 && max_val > 0.10)
+                                    {
+                                        best_char_conf_p1 = max_val;
+                                        pending_char_p1 = ctmpl.name;
+                                    }
+                                }
+                            }
+
+                            // P2 character name detection (use best template from above)
+                            if (!best_p2_name.empty() && best_p2_conf > best_char_conf_p2)
+                            {
+                                best_char_conf_p2 = best_p2_conf;
+                                pending_char_p2 = best_p2_name;
+                            }
+
+                            // Detect control types using input_tracker
+                            auto ctrl_p1 = input_tracker->resolve_control_type(frame, config.threshold_input_glyph, "P1", cv::Point(ctrl_icon_loc_p1.x, ctrl_icon_loc_p1.y));
+                            auto ctrl_p2 = input_tracker->resolve_control_type(frame, config.threshold_input_glyph, "P2", cv::Point(ctrl_icon_loc_p2.x, ctrl_icon_loc_p2.y));
+
+                            if (!ctrl_p1.control_type.empty() && ctrl_p1.confidence > best_ctrl_conf_p1)
+                            {
+                                best_ctrl_conf_p1 = ctrl_p1.confidence;
+                                pending_control_type_p1 = ctrl_p1.control_type;
+                            }
+                            if (!ctrl_p2.control_type.empty() && ctrl_p2.confidence > best_ctrl_conf_p2)
+                            {
+                                best_ctrl_conf_p2 = ctrl_p2.confidence;
+                                pending_control_type_p2 = ctrl_p2.control_type;
+                            }
+
+                            first_round_detection_frames++;
+
+                            // After 300 frames, finalize the detection
+                            if (first_round_detection_frames >= 300)
+                            {
+                                first_round_detection_done = true;
+                                detected_char_p1 = pending_char_p1;
+                                detected_char_p2 = pending_char_p2;
+                                character_names_detected = (!detected_char_p1.empty() && !detected_char_p2.empty());
+
+                                // Set control types in input_tracker
+                                if (!pending_control_type_p1.empty())
+                                {
+                                    input_tracker->set_control_type("P1", pending_control_type_p1);
+                                }
+                                if (!pending_control_type_p2.empty())
+                                {
+                                    input_tracker->set_control_type("P2", pending_control_type_p2);
+                                }
+
+                                                            // Update cached metadata if already emitted
+                                                            if (metadata_emitted)
+                                                            {
+                                                                snprintf(metadata.character_name_p1, sizeof(metadata.character_name_p1), "%s", detected_char_p1.c_str());
+                                                                snprintf(metadata.character_name_p2, sizeof(metadata.character_name_p2), "%s", detected_char_p2.c_str());
+                                                                snprintf(metadata.control_type_p1, sizeof(metadata.control_type_p1), "%s", pending_control_type_p1.c_str());
+                                                                snprintf(metadata.control_type_p2, sizeof(metadata.control_type_p2), "%s", pending_control_type_p2.c_str());
+                                                            }
+
+                                cout << "[Scanner] First round detection finalized at frame " << current_frame << endl;
+                                cout << "[Scanner]   Character P1: '" << detected_char_p1 << "' (conf=" << best_char_conf_p1 << ")" << endl;
+                                cout << "[Scanner]   Character P2: '" << detected_char_p2 << "' (conf=" << best_char_conf_p2 << ")" << endl;
+                                cout << "[Scanner]   Control Type P1: '" << pending_control_type_p1 << "' (conf=" << best_ctrl_conf_p1 << ")" << endl;
+                                cout << "[Scanner]   Control Type P2: '" << pending_control_type_p2 << "' (conf=" << best_ctrl_conf_p2 << ")" << endl;
+                            }
+                        }
+                    }
+
             // ko.png / time_over.png を検出したら WAIT_NEXT_OR_END へ
             string round_end_logo = detect_round_end_logo(frame);
             if (!round_end_logo.empty() && min_interval_passed)
@@ -931,9 +1119,16 @@ struct ScannerImpl
             first_frame = frame.clone();
             has_first_frame = true;
 
-            // 実際のスキャンは先頭から開始
-            cap.set(CAP_PROP_POS_FRAMES, 0);
-            current_frame = 0;
+            // 実際のスキャンはラウンド開始フレーム（fight.png検出フレーム）から継続
+            current_frame = round_start_frame;
+
+                        // ラウンド1開始として状態マシンを初期化（fight.pngは既に検出済み）
+                        round_index = 1;
+                        last_reset_frame = round_start_frame;
+                        current_round_state = RoundState::IN_BATTLE;
+                        round_initialized = true;
+                        cout << "[Scanner] Round state initialized: IN_BATTLE at frame " << round_start_frame
+                             << " (round_index=" << round_index << ")" << endl;
         }
 
         cout << "[Scanner] Starting anchor-based calibration..." << endl;
@@ -1141,95 +1336,20 @@ extern "C"
 
             string char_p1, char_p2;
 
-            // Use already detected character names if available
-            if (!impl->detected_char_p1.empty() && !impl->detected_char_p2.empty())
-            {
-                char_p1 = impl->detected_char_p1;
-                char_p2 = impl->detected_char_p2;
-                cout << "[Scanner] Using pre-detected character names: P1='" << char_p1 << "' P2='" << char_p2 << "'" << endl;
-            }
-            else
-            {
-                // Detect from first frame
-                // P1: 左端基準、P2: 右端基準（テンプレート幅を引いて左端を計算）
-                cout << "[Scanner] Character name ROI P1: x=[" << char_p1_x_start << "," << char_p1_x_end << "] y=[" << char_p1_y_start << "," << char_p1_y_end << "]" << endl;
-
-                char_p1 = impl->match_character_name(impl->first_frame, char_p1_x_start, char_p1_x_end, char_p1_y_start, char_p1_y_end);
-
-                cout << "[Scanner] Character name P1: '" << char_p1 << "'" << endl;
-
-                // P2: 各テンプレートごとに右端基準でROIを計算
-                // テンプレート幅を減算して左端を導出（固定値ではなく毎回計算）
-                // y座標はP1と同じ（ユーザー指定）、高さはテンプレート画像の実際の高さに合わせる
-                int char_p2_x_start = 0;
-                int char_p2_x_end = 0;
-                string best_p2_name;
-                double best_p2_conf = 0.0;
-
-                for (const auto &ctmpl : impl->char_templates)
-                {
-                    int tmpl_width = ctmpl.template_img.cols;
-                    int tmpl_height = ctmpl.template_img.rows;
-                    int p2_x_start = anchor_x + 994 - tmpl_width;
-                    int p2_x_end = anchor_x + 994;
-                    int p2_y_start = char_p2_y_start;
-                    int p2_y_end = char_p2_y_start + tmpl_height;
-
-                    cout << "[Scanner] Character name ROI P2 (template=" << ctmpl.name << "): x=[" << p2_x_start << "," << p2_x_end << "] y=[" << p2_y_start << "," << p2_y_end << "]" << endl;
-
-                    // そのテンプレート幅・高さに基づいたROI内で、そのテンプレート自身のマッチ度を評価
-                    Mat roi = impl->first_frame.rowRange(p2_y_start, p2_y_end).colRange(p2_x_start, p2_x_end);
-                    if (roi.empty())
-                        continue;
-
-                    Mat gray_roi;
-                    if (roi.channels() == 3)
-                        cvtColor(roi, gray_roi, COLOR_BGR2GRAY);
-                    else
-                        gray_roi = roi.clone();
-
-                    Mat gray_tmpl;
-                    if (ctmpl.template_img.channels() == 3)
-                        cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
-                    else
-                        gray_tmpl = ctmpl.template_img.clone();
-
-                    // テンプレートをROIサイズにリサイズ（アスペクト比維持）
-                    double scale = static_cast<double>(gray_roi.rows) / static_cast<double>(gray_tmpl.rows);
-                    Mat resized_tmpl;
-                    resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
-
-                    if (resized_tmpl.cols > gray_roi.cols || resized_tmpl.rows > gray_roi.rows)
-                        continue;
-
-                    Mat result_mat;
-                    matchTemplate(gray_roi, resized_tmpl, result_mat, TM_CCOEFF_NORMED);
-                    double min_val, max_val;
-                    Point min_loc, max_loc;
-                    minMaxLoc(result_mat, &min_val, &max_val, &min_loc, &max_loc);
-
-                    cout << "[Scanner]   self-match template=" << ctmpl.name << " conf=" << max_val << endl;
-
-                    if (max_val > best_p2_conf && max_val > 0.10)
-                    {
-                        best_p2_conf = max_val;
-                        best_p2_name = ctmpl.name;
-                    }
-                }
-                char_p2 = best_p2_name;
-
-                cout << "[Scanner] Character name P2: '" << char_p2 << "'" << endl;
-            }
+                        // Character names and control types will be detected during first round (300 frames after fight.png)
+                        // For now, use empty strings - they will be updated after first round detection
+                        char_p1 = "";
+                        char_p2 = "";
 
             snprintf(out->character_name_p1, sizeof(out->character_name_p1), "%s", char_p1.c_str());
             snprintf(out->character_name_p2, sizeof(out->character_name_p2), "%s", char_p2.c_str());
 
-            // Store detected character names
+                        // Store detected character names (will be updated after first round detection)
             impl->detected_char_p1 = char_p1;
             impl->detected_char_p2 = char_p2;
-            impl->character_names_detected = (!char_p1.empty() && !char_p2.empty());
+                        impl->character_names_detected = false;
 
-            // Control types will be resolved after input tracker is initialized below
+                        // Control types will be resolved during first round detection
             snprintf(out->control_type_p1, sizeof(out->control_type_p1), "");
             snprintf(out->control_type_p2, sizeof(out->control_type_p2), "");
 
@@ -1268,31 +1388,26 @@ extern "C"
                 cout << "[Scanner] Input tracker initialized" << endl;
             }
 
-            // Resolve control types from classic.png/modern.png classifier templates (Phase 6)
-            // Must be after input_tracker is initialized
+            // Initialize input tracker for first round detection (control types will be resolved during first round)
             // Set control icon offsets (upper_timer_top_edge アンカー基準)
             // P1: x=-706, y=-27, P2: x=765, y=-27
             impl->input_tracker->set_control_icon_offset("P1", -706, -27);
             impl->input_tracker->set_control_icon_offset("P2", 765, -27);
             // Set anchor position (upper_timer_top_edge detected location)
             impl->input_tracker->set_anchor_position(cv::Point(anchor_x, anchor_y));
-            // Pass player parameter to search in player-specific regions
-            auto ctrl_p1 = impl->input_tracker->resolve_control_type(impl->first_frame, impl->config.threshold_input_glyph, "P1", cv::Point(anchor_x, anchor_y));
-            auto ctrl_p2 = impl->input_tracker->resolve_control_type(impl->first_frame, impl->config.threshold_input_glyph, "P2", cv::Point(anchor_x, anchor_y));
-            impl->input_tracker->set_control_type("P1", ctrl_p1.control_type);
-            impl->input_tracker->set_control_type("P2", ctrl_p2.control_type);
 
-            snprintf(out->control_type_p1, sizeof(out->control_type_p1), "%s", ctrl_p1.control_type.c_str());
-            snprintf(out->control_type_p2, sizeof(out->control_type_p2), "%s", ctrl_p2.control_type.c_str());
+                        // Control types will be resolved during first round (300 frames after fight.png)
+                        // For now, use empty strings - they will be updated after first round detection
+                        snprintf(out->control_type_p1, sizeof(out->control_type_p1), "");
+                        snprintf(out->control_type_p2, sizeof(out->control_type_p2), "");
 
-            cout << "[Scanner] Control type P1: " << ctrl_p1.control_type
-                 << " (conf=" << ctrl_p1.confidence << ")" << endl;
-            cout << "[Scanner] Control type P2: " << ctrl_p2.control_type
-                 << " (conf=" << ctrl_p2.confidence << ")" << endl;
+                        // Control type icon locations will be set during first round detection
+                        // Initialize with default values based on anchor
+                        impl->ctrl_icon_loc_p1 = cv::Point(anchor_x - 706, anchor_y - 27);
+                        impl->ctrl_icon_loc_p2 = cv::Point(anchor_x + 765, anchor_y - 27);
 
-            // Save control type icon locations for character name ROI calculation
-            impl->ctrl_icon_loc_p1 = ctrl_p1.location;
-            impl->ctrl_icon_loc_p2 = ctrl_p2.location;
+                        cout << "[Scanner] Input tracker initialized for first round detection" << endl;
+                        cout << "[Scanner] Control type icon locations: P1=(" << impl->ctrl_icon_loc_p1.x << "," << impl->ctrl_icon_loc_p1.y << ") P2=(" << impl->ctrl_icon_loc_p2.x << "," << impl->ctrl_icon_loc_p2.y << ")" << endl;
 
             // Initialize gauge detector (Phase 4)
             if (!impl->gauge_detector_initialized)

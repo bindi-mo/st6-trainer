@@ -255,9 +255,6 @@ namespace st6
         Mat classic_tmpl = this->load_template("btn_classic", "classic");
         Mat modern_tmpl = this->load_template("btn_modern", "modern");
 
-        cout << "[InputTracker] template load: classic=" << (classic_tmpl.empty() ? "EMPTY" : to_string(classic_tmpl.cols) + "x" + to_string(classic_tmpl.rows))
-             << " modern=" << (modern_tmpl.empty() ? "EMPTY" : to_string(modern_tmpl.cols) + "x" + to_string(modern_tmpl.rows)) << endl;
-
         // 両テンプレートのうち大きい方のサイズをベースに、マッチング用の余裕を持たせた ROI サイズを採用
         // ROI とテンプレートが同じサイズだと matchTemplate の試行位置が 1 か所になり、1px のずれで検出漏れするため
         int badge_w = 0;
@@ -333,13 +330,6 @@ namespace st6
             }
         }
 
-        cout << "[InputTracker] detect_control_badge for " << player
-             << ": roi=" << roi.cols << "x" << roi.rows
-             << " at (" << x_start << "," << y_start << ")"
-             << " anchor=(" << anchor_pos.x << "," << anchor_pos.y << ")"
-             << " badge_offset=(" << badge_x - anchor_pos.x << "," << badge_y - anchor_pos.y << ")"
-             << " badge_size=" << badge_w << "x" << badge_h << endl;
-
         double classic_conf = 0.0;
         double modern_conf = 0.0;
 
@@ -392,11 +382,6 @@ namespace st6
                     result.location = max_loc;
             }
         }
-
-        cout << "[InputTracker] badge match scores for " << player
-             << ": classic=" << classic_conf
-             << " modern=" << modern_conf
-             << " threshold=" << threshold << endl;
 
         // §5.3: どちらも閾値未満の場合は control_type は null（空文字）
         if (classic_conf < threshold && modern_conf < threshold)
