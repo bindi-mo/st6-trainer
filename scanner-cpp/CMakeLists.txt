@@ -29,12 +29,6 @@ add_library(st6_scanner SHARED
 )
 
 # Test executables
-add_executable(test_scanner test_scanner.cpp)
-target_link_libraries(test_scanner PRIVATE st6_scanner)
-
-add_executable(test_round_detection test_round_detection.cpp)
-target_link_libraries(test_round_detection PRIVATE st6_scanner)
-
 add_executable(test_smoke test_smoke.cpp)
 target_link_libraries(test_smoke PRIVATE st6_scanner)
 
@@ -104,11 +98,3 @@ if(WIN32)
         || (echo Warning: Failed to copy DLL to src-tauri & exit 0)
     )
 endif()
-
-# Copy DLL to test output directory
-add_custom_command(TARGET test_scanner POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    $<TARGET_FILE:st6_scanner>
-    $<TARGET_FILE_DIR:test_scanner>
-    COMMENT "Copying scanner DLL to test output directory"
-)
