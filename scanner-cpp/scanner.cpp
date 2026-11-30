@@ -2353,10 +2353,10 @@ extern "C"
                             }
                         }
 
-                        // P2: right-aligned
-                        int tmpl_width = ctmpl.template_img.cols;
-                        int p2_x_end = frame.cols;
-                        int p2_x_start = std::max(0, p2_x_end - tmpl_width);
+                        // P2: right-aligned (anchor_x + CHAR_NAME_P2_RIGHT を右端基準にする)
+                        // 右端揃えなので、P1と同じ固定幅192pxで右端からROIを取る
+                        int p2_x_end = anchor_x + hud_offset::CHAR_NAME_P2_RIGHT;
+                        int p2_x_start = std::max(0, p2_x_end - 192);
 
                         Mat roi_p2 = frame.rowRange(char_p2_y_start, char_p2_y_end).colRange(p2_x_start, p2_x_end);
                         if (!roi_p2.empty()) {
