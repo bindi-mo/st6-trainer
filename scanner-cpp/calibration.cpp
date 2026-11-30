@@ -73,7 +73,8 @@ bool Calibration::load_templates() {
 }
 
 AnchorMatch Calibration::match_anchor(const cv::Mat& frame, const cv::Mat& anchor_template,
-                                      int band_y_start, int band_y_end) {
+                                      int band_y_start, int band_y_end,
+                                      int x_start, int x_end) {
     AnchorMatch result;
     result.y_offset = 0;
     result.confidence = 0.0;
@@ -96,10 +97,15 @@ AnchorMatch Calibration::match_anchor(const cv::Mat& frame, const cv::Mat& ancho
 
     // Clamp band to frame bounds
     int y_start = std::max(0, std::min(band_y_start, frame_gray.rows - 1));
-    int y_end = std::max(y_start + 1, std::min(band_y_end, frame_gray.rows));
+    int y_end = std::max(y_start + anchor_template.rows, std::min(band_y_end, frame_gray.rows));
 
-    // Extract band
-    cv::Mat band = frame_gray.rowRange(y_start, y_end).clone();
+    // Clamp x range to frame bounds
+    if (x_end < 0) x_end = frame_gray.cols;
+    x_start = std::max(0, std::min(x_start, frame_gray.cols - 1));
+    x_end = std::max(x_start + 1, std::min(x_end, frame_gray.cols));
+
+    // Extract band with x range restriction
+    cv::Mat band = frame_gray.rowRange(y_start, y_end).colRange(x_start, x_end).clone();
 
     // Check if template fits in band
     if (anchor_template.rows > band.rows || anchor_template.cols > band.cols) {
@@ -301,38 +307,34 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat& frame) {
 
     int canonical_height = 1080;
 
-    // Try template matching first (SA brackets at screen edges)
+    // P1 SA gauge initial position (x=147, y=986 per spec)
+    const int p1_sa_x = 147;
+    const int p1_sa_y_initial = 986;
+
+    // Try template matching first (P1 SA bracket at screen left edge)
     if (!lower_templates_.empty()) {
         // Compute band from config (lower: 0.70-1.00 of canonical height)
         int band_y_start = static_cast<int>(config_.lower_band_y_start * canonical_height);
-        int band_y_end = static_cast<int>(config_.lower_band_y_end * canonical_height);
+        // SA gauge height is 35px, initial y=986, so band end = 986 + 35 = 1021 (not 1080)
+        int band_y_end = p1_sa_y_initial + lower_templates_[0].rows;
 
-        // Ensure band is tall enough for largest anchor template
-        int max_template_height = 0;
-        for (const auto& tmpl : lower_templates_) {
-            max_template_height = std::max(max_template_height, tmpl.rows);
-        }
-        band_y_start = std::max(0, band_y_start - max_template_height - 10);
+        // Search only around P1 SA gauge x position (x=147 ± tolerance, template width 252px)
+        int p1_sa_x_start = std::max(0, p1_sa_x - config_.search_x_tolerance_px);
+        int p1_sa_x_end = std::min(frame.cols, p1_sa_x + config_.search_x_tolerance_px + lower_templates_[0].cols);
 
-        std::vector<AnchorMatch> matches;
-        for (const auto& tmpl : lower_templates_) {
-            AnchorMatch m = match_anchor(frame, tmpl, band_y_start, band_y_end);
-            // For lower anchors (SA brackets at screen edges), relax dx check
-            // since they are positioned at left/right edges, not center
-            m.accepted = m.confidence >= config_.confidence_threshold &&
-                         m.prominence >= config_.prominence_threshold;
-            matches.push_back(m);
-        }
+        AnchorMatch m = match_anchor(frame, lower_templates_[0], band_y_start, band_y_end,
+                                     p1_sa_x_start, p1_sa_x_end);
 
-        int consensus_offset = 0;
-        double consensus_conf = 0.0;
+        // For lower anchors (SA brackets at screen edges), relax dx check
+        // since they are positioned at left/right edges, not center
+        // Gauge interior is hollow, so lower confidence threshold
+        m.accepted = m.confidence >= 0.10;
 
-        if (compute_consensus(matches, consensus_offset, consensus_conf)) {
-            // Convert band-relative offset to bottom-relative offset
-            // bottom_y_offset_px = matched_y - canonical_height (negative value)
-            result.bottom_y_offset_px = consensus_offset + band_y_start - canonical_height;
+        if (m.accepted) {
+            // bottom_y_offset_px = absolute Y position of SA gauge
+            result.bottom_y_offset_px = band_y_start + m.y_offset;
             result.lower_success = true;
-            result.lower_confidence = consensus_conf;
+            result.lower_confidence = m.confidence;
 
             std::cout << "[Calibration] Lower HUD calibrated (template): bottom_y_offset="
                       << result.bottom_y_offset_px << " confidence=" << result.lower_confidence << std::endl;
@@ -341,14 +343,13 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat& frame) {
         }
     }
 
-    // Fallback: use fixed SA gauge position (y=987 per spec)
-    // bottom_y_offset_px = SA_gauge_y - canonical_height = 987 - 1080 = -93
-    result.bottom_y_offset_px = 987 - canonical_height;
+    // Fallback: use fixed SA gauge position (y=986 per spec)
+    result.bottom_y_offset_px = p1_sa_y_initial;
     result.lower_success = true;
     result.lower_confidence = 0.9;
 
-    std::cout << "[Calibration] Lower HUD calibrated (fixed): bottom_y_offset="
-              << result.bottom_y_offset_px << " (SA gauge at y=987)" << std::endl;
+    std::cout << "[Calibration] Lower HUD calibrated (FALLBACK): bottom_y_offset="
+              << result.bottom_y_offset_px << " (SA gauge at y=986)" << std::endl;
 
     return result;
 }

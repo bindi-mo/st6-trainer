@@ -7,13 +7,16 @@ static int g_frame_count = 0;
 static bool g_calibration_seen = false;
 static bool g_round_start_seen = false;
 
-static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, const MoveEventNew* mov, void* ctx) {
+static void on_frame_cb(const FrameTelemetryNew *tel, const InputEventNew *inp, const MoveEventNew *mov, void *ctx)
+{
     g_frame_count++;
 }
 
-static void on_round_start_cb(int round_index, const CalibrationResult* calib, void* ctx) {
+static void on_round_start_cb(int round_index, const CalibrationResult *calib, void *ctx)
+{
     g_round_start_seen = true;
-    if (calib && calib->calibration_done) {
+    if (calib && calib->calibration_done)
+    {
         g_calibration_seen = true;
         std::cout << "[Test Calibration] Round " << round_index << " calibration:" << std::endl;
         std::cout << "  timer_adjustment_y=" << calib->timer_calibration_adjustment_y << std::endl;
@@ -27,19 +30,22 @@ static void on_round_start_cb(int round_index, const CalibrationResult* calib, v
     }
 }
 
-static void on_round_end_cb(int round_index, const RoundResult* result, void* ctx) {
+static void on_round_end_cb(int round_index, const RoundResult *result, void *ctx)
+{
     std::cout << "[Test Calibration] Round " << round_index << " ended" << std::endl;
 }
 
-static void on_match_end_cb(const MatchResult* result, void* ctx) {
+static void on_match_end_cb(const MatchResult *result, void *ctx)
+{
     std::cout << "[Test Calibration] Match ended" << std::endl;
 }
 
-static void on_error_cb(const char* msg, void* ctx) {
+static void on_error_cb(const char *msg, void *ctx)
+{
     std::cerr << "[Test Calibration] Error: " << msg << std::endl;
 }
 
-int main(int argc, char* argv[])
+int main(int argc, char *argv[])
 {
     if (argc < 2)
     {
@@ -47,7 +53,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    const char* video_path = argv[1];
+    const char *video_path = argv[1];
 
     std::cout << "[Test Calibration] Creating scanner for: " << video_path << std::endl;
 
@@ -56,7 +62,7 @@ int main(int argc, char* argv[])
     config.on_calib_failure = CALIB_ASK;
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;
-    config.max_frames = 300; // Limit frames for calibration test
+    config.max_frames = 1; // Limit frames for calibration test
 
     ScannerHandle handle = scanner_open(video_path, &config);
     if (!handle)

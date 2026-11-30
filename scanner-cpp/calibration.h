@@ -68,7 +68,8 @@ private:
     
     // Match a single anchor template in the search band
     AnchorMatch match_anchor(const cv::Mat& frame, const cv::Mat& anchor_template, 
-                            int band_y_start, int band_y_end);
+                            int band_y_start, int band_y_end,
+                            int x_start = 0, int x_end = -1);
     
     // Compute consensus from multiple anchor matches
     bool compute_consensus(const std::vector<AnchorMatch>& matches, 

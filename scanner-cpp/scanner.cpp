@@ -33,7 +33,7 @@ namespace hud_offset {
     constexpr int CHAR_NAME_Y = -18;
     constexpr int CTRL_ICON_Y = -27;
     constexpr int CTRL_ICON_P1_X = -706;
-    constexpr int CTRL_ICON_P2_X = 765;
+    constexpr int CTRL_ICON_P2_X = 766;
     constexpr int CHAR_NAME_P1_X = -896;
     constexpr int CHAR_NAME_P2_RIGHT = 993;
     constexpr int SA_GAUGE_Y = 987;      // Absolute coordinate (1080 base)
@@ -83,13 +83,13 @@ struct ScannerConfig
     double anchor_confidence_threshold = 0.60;      // TM_CCOEFF_NORMED confidence
     double anchor_prominence_threshold = 0.90;      // Peak prominence
     int    anchor_max_dx_px = 2;                    // Horizontal deviation tolerance (px)
-    
+
     // Character name gate
     double char_name_confidence_threshold = 0.60;   // Template match confidence
-    
+
     // Control type gate
     double control_type_confidence_threshold = 0.60; // InputTracker confidence
-    
+
     // match_format auto-detected from video (no config needed)
 
     // Metadata
@@ -1456,7 +1456,7 @@ extern "C"
             {
                 int upper_y_start = std::max(0, impl->top_y_offset_px - 10);  // タイマー上端の少し上から開始
                 int upper_y_end = impl->top_y_offset_px + 160;  // HP/Driveゲージを含むよう拡張
-                int lower_y_start = impl->config.canonical_height + impl->bottom_y_offset_px;  // Calibrated lower HUD boundary (bottom_y_offset_px is negative)
+                int lower_y_start = impl->bottom_y_offset_px;  // Calibrated lower HUD boundary (absolute Y position)
                 int lower_y_end = impl->config.canonical_height;
 
                 FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame, upper_y_start, upper_y_end, lower_y_start, lower_y_end);
@@ -1938,7 +1938,7 @@ extern "C"
             {
                 int upper_y_start = std::max(0, impl->top_y_offset_px - 10);  // タイマー上端の少し上から開始
                 int upper_y_end = impl->top_y_offset_px + 160;  // HP/Driveゲージを含むよう拡張
-                int lower_y_start = impl->config.canonical_height + impl->bottom_y_offset_px;  // Calibrated lower HUD boundary (bottom_y_offset_px is negative)
+                int lower_y_start = impl->bottom_y_offset_px;  // Calibrated lower HUD boundary (absolute Y position)
                 int lower_y_end = impl->config.canonical_height;
 
                 FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame, upper_y_start, upper_y_end, lower_y_start, lower_y_end);
@@ -2525,6 +2525,8 @@ extern "C"
                                 impl->lower_confidence = lower_conf;
                                 impl->detected_char_p1 = char_p1;
                                 impl->detected_char_p2 = char_p2;
+                                impl->pending_control_type_p1 = ctrl_p1;
+                                impl->pending_control_type_p2 = ctrl_p2;
                                 impl->character_names_detected = true;
 
                                 cout << "[Scanner] Calibration stable at frame " << stable_frame << endl;
@@ -2585,7 +2587,7 @@ extern "C"
 
                     // Populate calibration result
                     impl->current_calibration_result.timer_calibration_adjustment_y = std::max(0, impl->top_y_offset_px - 47);
-                    impl->current_calibration_result.sa_calibration_adjustment_y = std::max(0, 987 - (1080 + impl->bottom_y_offset_px));
+                    impl->current_calibration_result.sa_calibration_adjustment_y = std::max(0, 987 - impl->bottom_y_offset_px);
                     snprintf(impl->current_calibration_result.detected_char_p1, sizeof(impl->current_calibration_result.detected_char_p1), "%s", impl->detected_char_p1.c_str());
                     snprintf(impl->current_calibration_result.detected_char_p2, sizeof(impl->current_calibration_result.detected_char_p2), "%s", impl->detected_char_p2.c_str());
                     snprintf(impl->current_calibration_result.detected_control_type_p1, sizeof(impl->current_calibration_result.detected_control_type_p1), "%s", impl->pending_control_type_p1.c_str());
@@ -2740,7 +2742,7 @@ extern "C"
                     if (impl->gauge_detector && impl->gauge_detector_initialized) {
                         int upper_y_start = std::max(0, impl->top_y_offset_px - 10);
                         int upper_y_end = impl->top_y_offset_px + 160;
-                        int lower_y_start = impl->config.canonical_height + impl->bottom_y_offset_px;
+                        int lower_y_start = impl->bottom_y_offset_px;
                         int lower_y_end = impl->config.canonical_height;
 
                         FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame, upper_y_start, upper_y_end, lower_y_start, lower_y_end);
@@ -2882,7 +2884,7 @@ extern "C"
                     // Determine match format from total rounds
                     impl->current_match_result.match_format = 3; // Default BO3
                     impl->current_match_result.total_rounds = impl->round_index;
-        
+
                     // Count wins from round results (simplified)
                     int p1_wins = 0, p2_wins = 0;
                     // This would need to track round results - simplified for now
