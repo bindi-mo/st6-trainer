@@ -35,6 +35,15 @@ target_link_libraries(test_scanner PRIVATE st6_scanner)
 add_executable(test_round_detection test_round_detection.cpp)
 target_link_libraries(test_round_detection PRIVATE st6_scanner)
 
+add_executable(test_smoke test_smoke.cpp)
+target_link_libraries(test_smoke PRIVATE st6_scanner)
+
+add_executable(test_calibration test_calibration.cpp)
+target_link_libraries(test_calibration PRIVATE st6_scanner)
+
+add_executable(test_in_battle test_in_battle.cpp)
+target_link_libraries(test_in_battle PRIVATE st6_scanner)
+
 # Configuring Include Directories
 target_include_directories(st6_scanner PRIVATE
     ${OpenCV_INSTALL_DIR}/include

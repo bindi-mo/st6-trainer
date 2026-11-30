@@ -26,7 +26,7 @@ struct AnchorMatch {
     bool accepted;
 };
 
-struct CalibrationResult {
+struct CalibrationAnchorResult {
     bool upper_success;
     bool lower_success;
     int top_y_offset_px;
@@ -45,10 +45,10 @@ public:
     bool load_templates();
     
     // Calibrate upper HUD group (HP/Drive/Names)
-    CalibrationResult calibrate_upper(const cv::Mat& frame);
+    CalibrationAnchorResult calibrate_upper(const cv::Mat& frame);
     
     // Calibrate lower HUD group (SA/FrameMeter/ColorBars)
-    CalibrationResult calibrate_lower(const cv::Mat& frame);
+    CalibrationAnchorResult calibrate_lower(const cv::Mat& frame);
     
     // Get loaded anchor template paths
     const std::vector<std::string>& get_upper_anchors() const { return upper_anchors_; }

@@ -229,8 +229,8 @@ bool Calibration::compute_consensus(const std::vector<AnchorMatch>& matches,
     return true;
 }
 
-CalibrationResult Calibration::calibrate_upper(const cv::Mat& frame) {
-    CalibrationResult result;
+CalibrationAnchorResult Calibration::calibrate_upper(const cv::Mat& frame) {
+    CalibrationAnchorResult result;
     result.upper_success = false;
     result.lower_success = false;
     result.top_y_offset_px = 0;
@@ -290,8 +290,8 @@ CalibrationResult Calibration::calibrate_upper(const cv::Mat& frame) {
     return result;
 }
 
-CalibrationResult Calibration::calibrate_lower(const cv::Mat& frame) {
-    CalibrationResult result;
+CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat& frame) {
+    CalibrationAnchorResult result;
     result.upper_success = false;
     result.lower_success = false;
     result.top_y_offset_px = 0;
