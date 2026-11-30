@@ -43,8 +43,6 @@ bool Calibration::load_templates() {
             img.convertTo(img, CV_8UC1);
         }
         upper_templates_.push_back(img);
-        std::cout << "[Calibration] Loaded upper anchor: " << rel_path
-                  << " (" << img.cols << "x" << img.rows << ") type=" << img.type() << std::endl;
     }
 
     // Load lower anchor templates
@@ -60,8 +58,6 @@ bool Calibration::load_templates() {
             img.convertTo(img, CV_8UC1);
         }
         lower_templates_.push_back(img);
-        std::cout << "[Calibration] Loaded lower anchor: " << rel_path
-                  << " (" << img.cols << "x" << img.rows << ") type=" << img.type() << std::endl;
     }
 
     if (upper_templates_.empty() && lower_templates_.empty()) {
