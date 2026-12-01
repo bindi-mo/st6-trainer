@@ -13,6 +13,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Macros for Exporting Windows DLLs
 if(WIN32)
     add_compile_definitions(SCANNER_EXPORTS)
+    # Treat source files as UTF-8 to avoid C4819 with Japanese comments in headers
+    add_compile_options(/utf-8)
 endif()
 
 # Define the base path for the locally built static version of OpenCV
@@ -35,8 +37,8 @@ target_link_libraries(test_smoke PRIVATE st6_scanner)
 add_executable(test_calibration test_calibration.cpp)
 target_link_libraries(test_calibration PRIVATE st6_scanner)
 
-add_executable(test_in_battle test_in_battle.cpp)
-target_link_libraries(test_in_battle PRIVATE st6_scanner)
+add_executable(test_in_battle_gauge test_in_battle_gauge.cpp)
+target_link_libraries(test_in_battle_gauge PRIVATE st6_scanner)
 
 # Configuring Include Directories
 target_include_directories(st6_scanner PRIVATE
@@ -91,10 +93,7 @@ set_target_properties(st6_scanner PROPERTIES
 # Windows: Automatically copy to the Tauri resources directory (bundled with app)
 if(WIN32)
     add_custom_command(TARGET st6_scanner POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:st6_scanner>
-        "${CMAKE_CURRENT_SOURCE_DIR}/../src-tauri/st6_scanner.dll"
+        COMMAND cmd /c "cmake -E copy_if_different \"$<TARGET_FILE:st6_scanner>\" \"${CMAKE_CURRENT_SOURCE_DIR}/../src-tauri/st6_scanner.dll\" || (echo 'Warning: Failed to copy DLL to src-tauri' & exit 0)"
         COMMENT "Copying scanner DLL to src-tauri for Tauri bundler"
-        || (echo Warning: Failed to copy DLL to src-tauri & exit 0)
     )
 endif()
