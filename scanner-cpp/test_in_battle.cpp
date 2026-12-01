@@ -2,6 +2,16 @@
 #include <iostream>
 #include <string>
 
+/**
+ * test_in_battle.cpp - In-battle telemetry test for the st6_scanner library.
+ *
+ * Purpose: Verifies the scanner produces valid gauge values during active
+ * battle frames. Validates HP (0.0-1.0), Drive (0.0-6.0), and SA (0-3)
+ * ranges for both players across up to 500 frames.
+ *
+ * Usage (from scanner-cpp/ directory):
+ *   .\build\Release\test_in_battle.exe <template_pack_path> <video_path>
+ */
 // Global state for callbacks (avoid lambda capture issues with C function pointers)
 static int g_battle_frame_count = 0;
 static bool g_in_battle_seen = false;
@@ -49,18 +59,32 @@ static void on_error_cb(const char* msg, void* ctx) {
 
 int main(int argc, char* argv[])
 {
-    if (argc < 2)
+    if (argc < 3)
     {
-        std::cerr << "Usage: test_in_battle <video_path>" << std::endl;
+        std::cerr << "Usage: test_calibration <template_pack_path> <video_path>" << std::endl;
         return 1;
     }
 
-    const char* video_path = argv[1];
+    const char *template_pack_path = argv[1];
+    const char *video_path = argv[2];
 
-    std::cout << "[Test InBattle] Creating scanner for: " << video_path << std::endl;
+    if (!template_pack_path || template_pack_path[0] == '\0')
+    {
+        std::cerr << "Error: template_pack_path must not be empty" << std::endl;
+        return 1;
+    }
+
+    if (!video_path || video_path[0] == '\0')
+    {
+        std::cerr << "Error: video_path must not be empty" << std::endl;
+        return 1;
+    }
+
+    std::cout << "[Test Calibration] Template pack path: " << template_pack_path << std::endl;
+    std::cout << "[Test Calibration] Creating scanner for: " << video_path << std::endl;
 
     ScanConfig config = {};
-    config.template_pack_path = "../../../src-tauri/templates";
+    config.template_pack_path = template_pack_path;
     config.on_calib_failure = CALIB_ASK;
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;

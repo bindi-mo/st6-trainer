@@ -2,6 +2,16 @@
 #include <iostream>
 #include <string>
 
+/**
+ * test_smoke.cpp - Smoke test for the st6_scanner library.
+ *
+ * Purpose: Verifies the scanner can open a video file, stream frames via the
+ * callback-based API, and report basic telemetry (HP, Drive, SA gauges) for
+ * both players. Limited to 200 frames to keep the test quick.
+ *
+ * Usage (from scanner-cpp/ directory):
+ *   .\build\Release\test_smoke.exe <template_pack_path> <video_path>
+ */
 // Global state for callbacks (avoid lambda capture issues with C function pointers)
 static int g_frame_count = 0;
 
@@ -43,18 +53,32 @@ static void on_error_cb(const char* msg, void* ctx) {
 
 int main(int argc, char* argv[])
 {
-    if (argc < 2)
+    if (argc < 3)
     {
-        std::cerr << "Usage: test_smoke <video_path>" << std::endl;
+        std::cerr << "Usage: test_calibration <template_pack_path> <video_path>" << std::endl;
         return 1;
     }
 
-    const char* video_path = argv[1];
+    const char *template_pack_path = argv[1];
+    const char *video_path = argv[2];
 
-    std::cout << "[Test Smoke] Creating scanner for: " << video_path << std::endl;
+    if (!template_pack_path || template_pack_path[0] == '\0')
+    {
+        std::cerr << "Error: template_pack_path must not be empty" << std::endl;
+        return 1;
+    }
+
+    if (!video_path || video_path[0] == '\0')
+    {
+        std::cerr << "Error: video_path must not be empty" << std::endl;
+        return 1;
+    }
+
+    std::cout << "[Test Calibration] Template pack path: " << template_pack_path << std::endl;
+    std::cout << "[Test Calibration] Creating scanner for: " << video_path << std::endl;
 
     ScanConfig config = {};
-    config.template_pack_path = "../../../src-tauri/templates";
+    config.template_pack_path = template_pack_path;
     config.on_calib_failure = CALIB_ASK;
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;

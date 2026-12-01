@@ -36,85 +36,17 @@ Ensure your development environment meets the following requirements:
 
 ---
 
-## 🚀 Step 1: Download & Build OpenCV Statically (`/MT`)
+## ⚙️ Step 1: Build OpenCV & C++ Scanner DLL
 
-To avoid runtime mismatches and external DLL dependencies in your Tauri production build, we build OpenCV as a static library with the static runtime (`/MT`, matching `MultiThreaded`) and disable unnecessary modules and IPP to prevent link errors.
-
-### 1.1 Download and Extract OpenCV Source Code
-Navigate to the `scanner-cpp` directory in PowerShell and download OpenCV 4.12.0 using `curl.exe`:
-
-```powershell
-cd scanner-cpp
-
-# Download OpenCV 4.12.0 zip archive
-curl.exe -L "https://github.com/opencv/opencv/archive/refs/tags/4.12.0.zip" -o "opencv-4.12.0.zip"
-
-# Extract archive
-Expand-Archive -Path "opencv-4.12.0.zip" -DestinationPath "." -Force
-
-# Optional: Remove zip after extraction
-Remove-Item -Force "opencv-4.12.0.zip"
-```
-
-### 1.2 Configure OpenCV
-Create the build directory, run CMake configuration.
-```powershell
-mkdir opencv-build
-cd opencv-build
-
-# Configure CMake with static runtime (/MT) and disable unused modules
-cmake -G "Visual Studio 17 2022" -A x64 `
-    -DBUILD_SHARED_LIBS=OFF `
-    -DBUILD_opencv_world=ON `
-    -DBUILD_opencv_dnn=OFF `
-    -DBUILD_opencv_gapi=OFF `
-    -DBUILD_opencv_ts=OFF `
-    -DBUILD_EXAMPLES=OFF `
-    -DBUILD_TESTS=OFF `
-    -DBUILD_PERF_TESTS=OFF `
-    -DWITH_CUDA=OFF `
-    -DWITH_IPP=OFF `
-    -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" `
-    -DCMAKE_INSTALL_PREFIX="./install" `
-    ../opencv-4.12.0
-```
-
-### 1.3 Build and install OpenCV locally (./install):
-   ```powershell
-   cmake --build . --config Release --target ALL_BUILD /m
-   cmake --build . --config Release --target INSTALL /m
-   ```
+See the dedicated **[scanner-cpp/README.md](scanner-cpp/README.md)** for complete build instructions including:
+- Downloading and building OpenCV 4.12.0 statically (`/MT`)
+- Building the `st6_scanner.dll`
+- Template pack setup
+- API documentation and usage examples
 
 ---
 
-## ⚙️ Step 2: Build the C++ Scanner DLL (`st6_scanner.dll`)
-
-1. Return to the `scanner-cpp` directory:
-   ```powershell
-   cd ..
-   ```
-
-2. Create the build directory and generate project files:
-   ```powershell
-   if (Test-Path build) { Remove-Item -Recurse -Force build }
-   mkdir build
-   cd build
-
-   cmake -G "Visual Studio 17 2022" -A x64 ..
-   ```
-
-3. Build the DLL in Release mode:
-   ```powershell
-   cmake --build . --config Release
-   ```
-   * **Output**: The compiled st6_scanner.dll is automatically copied to
-    the src-tauri/ directory via the post-build CMake command. It is
-    then included in the application bundle (both dev and release builds)
-    via tauri.conf.json's bundle.resources configuration.
-
----
-
-## 🦀 Step 3: Build & Run the Tauri Application
+## 🦀 Step 2: Build & Run the Tauri Application
 
 Once the C++ scanner DLL is successfully compiled, you can proceed with the standard Tauri workflow.
 
