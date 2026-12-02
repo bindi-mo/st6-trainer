@@ -27,15 +27,19 @@ static thread_local string g_last_error;
 
 // HUD offset constants (normalized 1920x1080 coordinate space)
 namespace hud_offset {
-    constexpr int TIMER_TOP = 0;
-    constexpr int HP_GAUGE = 14;
-    constexpr int DRIVE_GAUGE = 68;
-    constexpr int CHAR_NAME_Y = -18;
-    constexpr int CTRL_ICON_Y = -27;
+    constexpr int TIMER_TOP_X = 912;
+    constexpr int HP_GAUGE_P1 = -745;
+    constexpr int HP_GAUGE_P2 = 133;
+    constexpr int HP_GAUGE_Y = 54;
+    constexpr int DRIVE_GAUGE_P1 = -352;
+    constexpr int DRIVE_GAUGE_P2 = 114;
+    constexpr int DRIVE_GAUGE_Y = 87;
     constexpr int CTRL_ICON_P1_X = -706;
     constexpr int CTRL_ICON_P2_X = 766;
+    constexpr int CTRL_ICON_Y = -27;
     constexpr int CHAR_NAME_P1_X = -896;
     constexpr int CHAR_NAME_P2_RIGHT = 993;
+    constexpr int CHAR_NAME_Y = -18;
     constexpr int SA_GAUGE_Y = 987;      // Absolute coordinate (1080 base)
     constexpr int FRAME_METER_Y = 799;   // Absolute coordinate
 }
@@ -136,6 +140,10 @@ struct ScannerImpl
     unique_ptr<GaugeDetector> gauge_detector;
     bool gauge_detector_initialized;
 
+    // Drive gauge detector (Phase 5 - mask-based)
+    unique_ptr<DriveGaugeDetector> drive_gauge_detector;
+    bool drive_gauge_detector_initialized;
+
     // Frame meter detector (Phase 4)
     unique_ptr<FrameMeterDetector> frame_meter_detector;
     bool frame_meter_detector_initialized;
@@ -205,6 +213,7 @@ struct ScannerImpl
                     has_first_frame(false),
                     input_tracker_initialized(false), input_frame_counter(0),
                     gauge_detector_initialized(false),
+                    drive_gauge_detector_initialized(false),
                     frame_meter_detector_initialized(false),
                     char_templates_loaded(false),
                     round_logo_templates_loaded(false),
@@ -1182,7 +1191,7 @@ extern "C"
                     }
 
                     // P1: left side
-                    int anchor_x = 912;
+                    int anchor_x = hud_offset::TIMER_TOP_X;
                     int anchor_y = top_y;
                     int char_p1_x_start = std::max(0, anchor_x + hud_offset::CHAR_NAME_P1_X);
                     int char_p1_x_end = std::min(frame.cols, char_p1_x_start + 192);
@@ -1283,7 +1292,7 @@ extern "C"
                     }
 
                     // Ensure control icon locations are set
-                    int anchor_x = 912;
+                    int anchor_x = hud_offset::TIMER_TOP_X;
                     int anchor_y = top_y;
                     impl->ctrl_icon_loc_p1 = cv::Point(anchor_x + hud_offset::CTRL_ICON_P1_X, anchor_y + hud_offset::CTRL_ICON_Y);
                     impl->ctrl_icon_loc_p2 = cv::Point(anchor_x + hud_offset::CTRL_ICON_P2_X, anchor_y + hud_offset::CTRL_ICON_Y);
@@ -1505,6 +1514,17 @@ extern "C"
                         impl->gauge_detector_initialized = true;
                     }
 
+                    // Initialize drive gauge detector (mask-based, Phase 5)
+                    if (!impl->drive_gauge_detector_initialized) {
+                        impl->drive_gauge_detector = make_unique<DriveGaugeDetector>();
+                        if (impl->drive_gauge_detector->initialize(impl->template_pack_path)) {
+                            impl->drive_gauge_detector_initialized = true;
+                            cout << "[Scanner] Drive gauge detector initialized" << endl;
+                        } else {
+                            cout << "[Scanner] Drive gauge detector initialization failed" << endl;
+                        }
+                    }
+
                     // Initialize frame meter detector
                     if (!impl->frame_meter_detector_initialized) {
                         impl->frame_meter_detector = make_unique<FrameMeterDetector>();
@@ -1610,6 +1630,10 @@ extern "C"
                         return;
                     }
 
+                    if (norm_result.normalized_frame.empty()) {
+                        return;
+                    }
+
                     // Fill telemetry
                     memset(tel, 0, sizeof(FrameTelemetryNew));
                     tel->frame_number = impl->current_frame;
@@ -1623,6 +1647,13 @@ extern "C"
                         int lower_y_end = impl->config.canonical_height;
 
                         FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame, upper_y_start, upper_y_end, lower_y_start, lower_y_end);
+
+                        std::cerr << "[Gauge] frame=" << impl->current_frame
+                                  << " hp_p1=" << gauges.hp_p1.value << " conf=" << gauges.hp_p1.confidence
+                                  << " hp_p2=" << gauges.hp_p2.value << " conf=" << gauges.hp_p2.confidence
+                                  << " sa_p1=" << gauges.sa_p1.value << " conf=" << gauges.sa_p1.confidence
+                                  << " sa_p2=" << gauges.sa_p2.value << " conf=" << gauges.sa_p2.confidence
+                                  << " drive_p1=" << gauges.drive_p1.value << " drive_p2=" << gauges.drive_p2.value << std::endl;
 
                         hp_p1 = gauges.hp_p1.value;
                         tel->drive_p1 = gauges.drive_p1.value * 6.0;
@@ -1646,6 +1677,16 @@ extern "C"
                         tel->drive_p2 = 6.0;
                         tel->sa_p2 = 3;
                         tel->burnout_p2 = 0;
+                    }
+
+                    // Drive gauge detector (mask-based, Phase 5) - overrides HSV-based values
+                    if (impl->drive_gauge_detector_initialized && impl->drive_gauge_detector) {
+                        DriveGaugeReading p1_drive, p2_drive;
+                        impl->drive_gauge_detector->detect(norm_result.normalized_frame,
+                                                           impl->top_y_offset_px,
+                                                           p1_drive, p2_drive);
+                        tel->drive_p1 = p1_drive.total_value;
+                        tel->drive_p2 = p2_drive.total_value;
                     }
 
                     tel->hp_p1 = hp_p1;

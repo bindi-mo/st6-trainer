@@ -39,8 +39,8 @@ static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, 
     if (tel->sa_p1 < 0 || tel->sa_p1 > 3) g_sa_valid = false;
     if (tel->sa_p2 < 0 || tel->sa_p2 > 3) g_sa_valid = false;
 
-    // Output every 180 frames (3 seconds @ 60fps)
-    if (g_frame_count % 180 == 0) {
+    // Output every 60 frames (1 second @ 60fps) for per-frame verification
+    if (g_frame_count % 60 == 0) {
         double elapsed_sec = static_cast<double>(tel->frame_number) / 60.0;
         std::printf("[Test InBattleGauge] Frame %4d (%5.1fs): P1(HP=%.2f, DG=%.1f, SA=%d), P2(HP=%.2f, DG=%.1f, SA=%d)\n",
                     tel->frame_number, elapsed_sec,

@@ -15,9 +15,7 @@ Calibration::Calibration(const std::string& template_pack_path, const Calibratio
     upper_anchors_ = {
         "anchor/upper_timer_top_edge.png",
         "anchor/upper_p1_hp_corner.png",
-        "anchor/upper_p2_hp_corner.png",
-        "anchor/upper_p1_drive_corner.png",
-        "anchor/upper_p2_drive_corner.png"
+        "anchor/upper_p2_hp_corner.png"
     };
 
     lower_anchors_ = {
@@ -263,7 +261,7 @@ CalibrationAnchorResult Calibration::calibrate_upper(const cv::Mat& frame) {
     std::vector<AnchorMatch> matches;
     for (size_t i = 0; i < upper_templates_.size(); i++) {
         AnchorMatch m = match_anchor(frame, upper_templates_[i], band_y_start, band_y_end);
-        // For anchors at screen edges (HP corners, Drive corners), relax dx check
+        // For anchors at screen edges (HP corners), relax dx check
         // since they are positioned at left/right edges, not center
         // Only upper_timer_top_edge.png (index 0) is centered
         if (i > 0) {
