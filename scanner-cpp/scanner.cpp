@@ -1373,6 +1373,44 @@ extern "C"
         return ok;
     }
 
+    // Forward declarations for helper functions used in calibration loop
+    static void save_roi_image(const Mat &normalized, const string &out_dir,
+                               const string &type, const string &player, int frame_number,
+                               int x, int y, int w, int h);
+    static void save_char_name_roi_image(const Mat &normalized, const string &out_dir,
+                                         const string &player, int frame_number,
+                                         int x, int y, int w, int h);
+
+    // Helper: save a single ROI image with bounds check
+    static void save_roi_image(const Mat &normalized, const string &out_dir,
+                               const string &type, const string &player, int frame_number,
+                               int x, int y, int w, int h)
+    {
+        Rect roi(x, y, w, h);
+        if (roi.x >= 0 && roi.y >= 0 &&
+            roi.x + roi.width <= normalized.cols &&
+            roi.y + roi.height <= normalized.rows)
+        {
+            string path = out_dir + "\\" + type + "_" + player + "_f" + to_string(frame_number) + ".png";
+            imwrite(path, normalized(roi));
+        }
+    }
+
+    // Helper: save character name ROI image with bounds check
+    static void save_char_name_roi_image(const Mat &normalized, const string &out_dir,
+                                         const string &player, int frame_number,
+                                         int x, int y, int w, int h)
+    {
+        Rect roi(x, y, w, h);
+        if (roi.x >= 0 && roi.y >= 0 &&
+            roi.x + roi.width <= normalized.cols &&
+            roi.y + roi.height <= normalized.rows)
+        {
+            string path = out_dir + "\\char_name_" + player + "_f" + to_string(frame_number) + ".png";
+            imwrite(path, normalized(roi));
+        }
+    }
+
     // Helper: Run 100-frame calibration loop
     static bool run_calibration_loop(ScannerImpl *impl)
     {
@@ -1438,6 +1476,41 @@ extern "C"
                  << " char_p2=" << char_p2 << "(" << char_conf_p2 << ")"
                  << " ctrl_p1=" << ctrl_p1 << "(" << ctrl_conf_p1 << ")"
                  << " ctrl_p2=" << ctrl_p2 << "(" << ctrl_conf_p2 << ")" << endl;
+
+#ifdef SCANNER_DEBUG
+            // Debug: Save character name ROI images during calibration
+            if (impl->debug_save_roi)
+            {
+                const char *temp_env = getenv("TEMP");
+                string temp_dir = temp_env ? temp_env : "C:\\Temp";
+                string out_dir = temp_dir + "\\st6-trainer";
+                namespace fs = std::filesystem;
+                fs::create_directories(out_dir);
+
+                int frame_number = impl->current_frame;
+                int anchor_x = hud_offset::TIMER_TOP_X;
+                int anchor_y = hud_offset::TIMER_TOP_Y + top_y;
+
+                // P1 character name ROI
+                int char_p1_x_start = std::max(0, anchor_x + hud_offset::CHAR_NAME_P1_X);
+                int char_p1_y_start = std::max(0, anchor_y + hud_offset::CHAR_NAME_Y);
+                int char_name_w = 192;
+                int char_name_h = 20;
+
+                save_char_name_roi_image(frame, out_dir, "p1", frame_number,
+                                         char_p1_x_start, char_p1_y_start, char_name_w, char_name_h);
+
+                // P2 character name ROI (right-aligned)
+                int p2_x_end = anchor_x + hud_offset::CHAR_NAME_P2_RIGHT;
+                int p2_x_start = std::max(0, p2_x_end - char_name_w);
+                int char_p2_y_start = char_p1_y_start;
+
+                save_char_name_roi_image(frame, out_dir, "p2", frame_number,
+                                         p2_x_start, char_p2_y_start, char_name_w, char_name_h);
+
+                cout << "[Debug] Saved character name ROI images to " << out_dir << " for frame " << frame_number << endl;
+            }
+#endif
 
             if (anchors_ok)
             {
@@ -1713,26 +1786,8 @@ extern "C"
             break;
         }
         }
-
         return false;
     }
-
-#ifdef SCANNER_DEBUG
-    // Helper: save a single ROI image with bounds check
-    static void save_roi_image(const Mat &normalized, const string &out_dir,
-                               const string &type, const string &player, int frame_number,
-                               int x, int y, int w, int h)
-    {
-        Rect roi(x, y, w, h);
-        if (roi.x >= 0 && roi.y >= 0 &&
-            roi.x + roi.width <= normalized.cols &&
-            roi.y + roi.height <= normalized.rows)
-        {
-            string path = out_dir + "\\" + type + "_" + player + "_f" + to_string(frame_number) + ".png";
-            imwrite(path, normalized(roi));
-        }
-    }
-#endif
 
     // Helper: Full analysis for battle frames
     static void analyze_battle_frame(ScannerImpl *impl, const Mat &frame, FrameTelemetryNew *tel, InputEventNew *inp, MoveEventNew *mov)

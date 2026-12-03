@@ -87,6 +87,7 @@ int main(int argc, char *argv[])
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;
     config.max_frames = 1; // Limit frames for calibration test
+    config.debug_save_roi = 1; // Enable debug ROI saving
 
     ScannerHandle handle = scanner_open(video_path, &config);
     if (!handle)
