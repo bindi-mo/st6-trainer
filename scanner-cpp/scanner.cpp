@@ -121,6 +121,13 @@ struct ScannerImpl
     string template_pack_path;
     ScannerConfig config;
 
+    // Debug: Save gauge ROI images when enabled
+    bool debug_save_roi;
+
+    // SA gauge template size (from lower_p1_sa_bracket.png)
+    int sa_template_w_;
+    int sa_template_h_;
+
     // Calibration
     unique_ptr<Calibration> calibration;
     bool calibration_done;
@@ -213,6 +220,8 @@ struct ScannerImpl
         CalibrationResult current_calibration_result;
 
     ScannerImpl() : fps(0), total_frames(0), current_frame(0),
+                    debug_save_roi(false),
+                    sa_template_w_(0), sa_template_h_(0),
                     calibration_done(false), top_y_offset_px(0), bottom_y_offset_px(0),
                     upper_confidence(0.0), lower_confidence(0.0),
                     has_first_frame(false),
@@ -285,6 +294,36 @@ struct ScannerImpl
         if (cfg && cfg->template_pack_path)
         {
             template_pack_path = cfg->template_pack_path;
+        }
+
+        // Store debug flag
+        if (cfg)
+        {
+            debug_save_roi = (cfg->debug_save_roi != 0);
+        }
+
+        // Load SA gauge template to get its actual size
+        if (cfg && cfg->template_pack_path)
+        {
+            string sa_path = string(cfg->template_pack_path) + "/anchor/lower_p1_sa_bracket.png";
+            Mat sa_tmpl = imread(sa_path, IMREAD_GRAYSCALE);
+            if (!sa_tmpl.empty())
+            {
+                sa_template_w_ = sa_tmpl.cols;
+                sa_template_h_ = sa_tmpl.rows;
+                cout << "[Scanner] SA template size: " << sa_template_w_ << "x" << sa_template_h_ << endl;
+            }
+            else
+            {
+                sa_template_w_ = 960;
+                sa_template_h_ = 30;
+                cout << "[Scanner] SA template not found, using default: " << sa_template_w_ << "x" << sa_template_h_ << endl;
+            }
+        }
+        else
+        {
+            sa_template_w_ = 960;
+            sa_template_h_ = 30;
         }
 
         // Initialize normalizer
@@ -1639,6 +1678,19 @@ extern "C"
                     return false;
                 }
 
+                // Helper: save a single ROI image with bounds check
+                static void save_roi_image(const Mat& normalized, const string& out_dir,
+                                           const string& gauge, const string& player, int frame_number,
+                                           int x, int y, int w, int h) {
+                    Rect roi(x, y, w, h);
+                    if (roi.x >= 0 && roi.y >= 0 &&
+                        roi.x + roi.width <= normalized.cols &&
+                        roi.y + roi.height <= normalized.rows) {
+                        string path = out_dir + "\\" + gauge + "_" + player + "_f" + to_string(frame_number) + ".png";
+                        imwrite(path, normalized(roi));
+                    }
+                }
+
                 // Helper: Full analysis for battle frames
                 static void analyze_battle_frame(ScannerImpl* impl, const Mat& frame, FrameTelemetryNew* tel, InputEventNew* inp, MoveEventNew* mov) {
                     // Normalize
@@ -1649,6 +1701,59 @@ extern "C"
 
                     if (norm_result.normalized_frame.empty()) {
                         return;
+                    }
+
+                    // Debug: Save gauge ROI images using actual detection values (same as detectors use)
+                    // Every 60 frames only (to avoid saving every frame)
+                    if (impl->debug_save_roi && impl->current_frame % 60 == 0) {
+                        const char* temp_env = getenv("TEMP");
+                        string temp_dir = temp_env ? temp_env : "C:\\Temp";
+                        string out_dir = temp_dir + "\\st6-trainer";
+                        namespace fs = std::filesystem;
+                        fs::create_directories(out_dir);
+
+                        int top_y = impl->top_y_offset_px;
+                        int bottom_y = impl->bottom_y_offset_px;
+                        int frame_number = impl->current_frame;
+
+                        // HP gauge ROI (same as HpGaugeDetector::detect)
+                        constexpr int TIMER_TOP_X = 912;
+                        constexpr int HP_GAUGE_P1 = -745;
+                        constexpr int HP_GAUGE_P2 = 133;
+                        constexpr int HP_GAUGE_Y = 54;
+                        int hp_y = top_y + HP_GAUGE_Y;
+                        int p1_x = TIMER_TOP_X + HP_GAUGE_P1; // 167
+                        int p2_x = TIMER_TOP_X + HP_GAUGE_P2; // 1045
+                        int hp_w = impl->hp_gauge_detector ? impl->hp_gauge_detector->get_gauge_width() : 704;
+                        int hp_h = impl->hp_gauge_detector ? impl->hp_gauge_detector->get_gauge_height() : 36;
+                        save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p1", frame_number, p1_x, hp_y, hp_w, hp_h);
+                        save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p2", frame_number, p2_x, hp_y, hp_w, hp_h);
+
+                        // Drive gauge ROI (same as DriveGaugeDetector::detect)
+                        constexpr int DRIVE_GAUGE_P1 = -352;
+                        constexpr int DRIVE_GAUGE_P2 = 114;
+                        constexpr int DRIVE_GAUGE_Y = 87;
+                        int drive_y = top_y + DRIVE_GAUGE_Y;
+                        int p1_drive_x = TIMER_TOP_X + DRIVE_GAUGE_P1; // 560
+                        int p2_drive_x = TIMER_TOP_X + DRIVE_GAUGE_P2; // 1026
+                        int drive_w = impl->drive_gauge_detector ? impl->drive_gauge_detector->get_gauge_width() : 337;
+                        int drive_h = impl->drive_gauge_detector ? impl->drive_gauge_detector->get_gauge_height() : 22;
+                        save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p1", frame_number, p1_drive_x, drive_y, drive_w, drive_h);
+                        save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p2", frame_number, p2_drive_x, drive_y, drive_w, drive_h);
+
+                        // SA gauge ROI (same as GaugeDetector::detect, but using actual template size)
+                        int sa_y = bottom_y;
+                        int sa_w = impl->sa_template_w_ > 0 ? impl->sa_template_w_ : 960;
+                        int sa_h = impl->sa_template_h_ > 0 ? impl->sa_template_h_ : 30;
+                        int p1_x_start = 0;
+                        int p1_x_end = p1_x_start + sa_w;
+                        int p2_x_start = norm_result.normalized_frame.cols - sa_w;
+                        int p2_x_end = norm_result.normalized_frame.cols;
+                        save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p1", frame_number, p1_x_start, sa_y, sa_w, sa_h);
+                        save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p2", frame_number, p2_x_start, sa_y, sa_w, sa_h);
+
+                        cout << "[Debug] Saved gauge ROI images to " << out_dir << " for frame " << frame_number
+                             << " (top_y=" << top_y << ", bottom_y=" << bottom_y << ")" << endl;
                     }
 
                     // Fill telemetry
@@ -1887,132 +1992,6 @@ extern "C"
                 }
 
                 // Helper: common setup for ROI debug functions
-                static bool prepare_roi_debug_frame(ScannerHandle h, int frame_number, Mat& out_normalized, string& out_dir) {
-                    if (!h) {
-                        g_last_error = "Invalid handle";
-                        return false;
-                    }
-
-                    auto* impl = static_cast<ScannerImpl*>(h);
-
-                    // Save current capture position and seek to the specified frame
-                    double current_pos = impl->cap.get(CAP_PROP_POS_FRAMES);
-                    impl->cap.set(CAP_PROP_POS_FRAMES, frame_number);
-                    Mat frame;
-                    if (!impl->cap.read(frame) || frame.empty()) {
-                        // Restore position on failure
-                        impl->cap.set(CAP_PROP_POS_FRAMES, current_pos);
-                        g_last_error = "Failed to read frame " + to_string(frame_number);
-                        return false;
-                    }
-                    // Restore capture position so the main scan loop is not disrupted
-                    impl->cap.set(CAP_PROP_POS_FRAMES, current_pos + 1.0);
-
-                    // Normalize the frame
-                    NormalizationResult norm_result = impl->normalizer->normalize(frame);
-                    if (!norm_result.success || norm_result.normalized_frame.empty()) {
-                        g_last_error = "Failed to normalize frame " + to_string(frame_number);
-                        return false;
-                    }
-                    out_normalized = norm_result.normalized_frame;
-
-                    // Determine output directory: <TEMP>/st6-trainer/
-                    const char* temp_env = getenv("TEMP");
-                    string temp_dir = temp_env ? temp_env : "C:\\Temp";
-                    out_dir = temp_dir + "\\st6-trainer";
-                    // Create directory (ignore error if already exists)
-                    namespace fs = std::filesystem;
-                    fs::create_directories(out_dir);
-
-                    return true;
-                }
-
-                // Helper: save a single ROI image with bounds check
-                static void save_roi_image(const Mat& normalized, const string& out_dir,
-                                           const string& gauge, const string& player, int frame_number,
-                                           int x, int y, int w, int h) {
-                    Rect roi(x, y, w, h);
-                    if (roi.x >= 0 && roi.y >= 0 &&
-                        roi.x + roi.width <= normalized.cols &&
-                        roi.y + roi.height <= normalized.rows) {
-                        string path = out_dir + "\\" + gauge + "_" + player + "_f" + to_string(frame_number) + ".png";
-                        imwrite(path, normalized(roi));
-                    }
-                }
-
-                // Debug: Save HP gauge ROI images for a specific frame
-                SCANNER_API int scanner_save_roi_hp_gauge(ScannerHandle h, int frame_number) {
-                    Mat normalized;
-                    string out_dir;
-                    if (!prepare_roi_debug_frame(h, frame_number, normalized, out_dir)) {
-                        return -1;
-                    }
-
-                    auto* impl = static_cast<ScannerImpl*>(h);
-                    int top_y = impl->top_y_offset_px;
-                    int hp_y = top_y + hud_offset::HP_GAUGE_Y;
-
-                    // P1 HP ROI: x=TIMER_TOP_X+HP_GAUGE_P1, y=top_y+HP_GAUGE_Y, w=704, h=36
-                    save_roi_image(normalized, out_dir, "hp", "p1", frame_number,
-                                   hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P1, hp_y, 704, 36);
-                    // P2 HP ROI: x=TIMER_TOP_X+HP_GAUGE_P2, y=top_y+HP_GAUGE_Y, w=704, h=36
-                    save_roi_image(normalized, out_dir, "hp", "p2", frame_number,
-                                   hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P2, hp_y, 704, 36);
-
-                    cout << "[Debug] Saved HP ROI images to " << out_dir << " for frame " << frame_number
-                         << " (top_y=" << top_y << ")" << endl;
-
-                    return 0;
-                }
-
-                // Debug: Save Drive gauge ROI images for a specific frame
-                SCANNER_API int scanner_save_roi_drive_gauge(ScannerHandle h, int frame_number) {
-                    Mat normalized;
-                    string out_dir;
-                    if (!prepare_roi_debug_frame(h, frame_number, normalized, out_dir)) {
-                        return -1;
-                    }
-
-                    auto* impl = static_cast<ScannerImpl*>(h);
-                    int top_y = impl->top_y_offset_px;
-                    int drive_y = top_y + hud_offset::DRIVE_GAUGE_Y;
-
-                    // P1 Drive ROI: x=TIMER_TOP_X+DRIVE_GAUGE_P1, y=top_y+DRIVE_GAUGE_Y, w=337, h=22
-                    save_roi_image(normalized, out_dir, "drive", "p1", frame_number,
-                                   hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P1, drive_y, 337, 22);
-                    // P2 Drive ROI: x=TIMER_TOP_X+DRIVE_GAUGE_P2, y=top_y+DRIVE_GAUGE_Y, w=337, h=22
-                    save_roi_image(normalized, out_dir, "drive", "p2", frame_number,
-                                   hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2, drive_y, 337, 22);
-
-                    cout << "[Debug] Saved Drive ROI images to " << out_dir << " for frame " << frame_number
-                         << " (top_y=" << top_y << ")" << endl;
-
-                    return 0;
-                }
-
-                // Debug: Save SA gauge ROI images for a specific frame
-                SCANNER_API int scanner_save_roi_sa_gauge(ScannerHandle h, int frame_number) {
-                    Mat normalized;
-                    string out_dir;
-                    if (!prepare_roi_debug_frame(h, frame_number, normalized, out_dir)) {
-                        return -1;
-                    }
-
-                    auto* impl = static_cast<ScannerImpl*>(h);
-                    int bottom_y = impl->bottom_y_offset_px;
-                    int sa_y = bottom_y;
-
-                    // P1 SA ROI: x=0, y=bottom_y, w=960, h=30
-                    save_roi_image(normalized, out_dir, "sa", "p1", frame_number, 0, sa_y, 960, 30);
-                    // P2 SA ROI: x=960, y=bottom_y, w=960, h=30
-                    save_roi_image(normalized, out_dir, "sa", "p2", frame_number, 960, sa_y, 960, 30);
-
-                    cout << "[Debug] Saved SA ROI images to " << out_dir << " for frame " << frame_number
-                         << " (bottom_y=" << bottom_y << ")" << endl;
-
-                    return 0;
-                }
-
                 SCANNER_API int scanner_scan(ScannerHandle h, const ScanHandlers* handlers) {
                     try {
                     if (!h || !handlers) {

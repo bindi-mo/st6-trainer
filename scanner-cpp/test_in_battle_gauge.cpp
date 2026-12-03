@@ -48,12 +48,6 @@ static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, 
                     tel->hp_p1, tel->drive_p1, tel->sa_p1,
                     tel->hp_p2, tel->drive_p2, tel->sa_p2);
         g_output_frame_count++;
-
-        // Save HP ROI images for visual inspection
-        int ret = scanner_save_roi_hp_gauge(g_scanner_handle, tel->frame_number);
-        if (ret != 0) {
-            std::cerr << "[Test InBattleGauge] scanner_save_roi_debug failed: " << scanner_get_last_error() << std::endl;
-        }
     }
 }
 
@@ -115,6 +109,7 @@ int main(int argc, char* argv[])
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;
     config.max_frames = 600; // Stop 600 frames (10 sec @ 60fps) after round start
+    config.debug_save_roi = 1; // Enable gauge ROI image saving for debugging
 
     ScannerHandle handle = scanner_open(video_path, &config);
     if (!handle)

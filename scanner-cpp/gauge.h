@@ -154,6 +154,10 @@ namespace st6
         // 設定を適用
         void set_config(const DriveGaugeConfig &cfg);
 
+        // テンプレート画像のサイズを取得
+        int get_gauge_width() const { return config_.gauge_width; }
+        int get_gauge_height() const { return config_.gauge_height; }
+
     private:
         // P1/P2 別々のマスク保持
         cv::Mat p1_outer_frame_mask_;       // P1 外枠マスク
@@ -240,6 +244,10 @@ namespace st6
 
         // 設定を適用
         void set_config(const HpGaugeConfig &cfg);
+
+        // テンプレート画像のサイズを取得
+        int get_gauge_width() const { return config_.gauge_width; }
+        int get_gauge_height() const { return config_.gauge_height; }
 
     private:
         // P1/P2 別々の満タン時バー色ピクセル数

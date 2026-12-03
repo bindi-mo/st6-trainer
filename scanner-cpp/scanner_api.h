@@ -43,6 +43,7 @@ extern "C"
         int frame_stride;
         int hud_redetect_interval;
         int max_frames; // 0 = 全フレーム
+        int debug_save_roi; // 1=ゲージ ROI 画像を保存（デバッグ用）
     } ScanConfig;
 
     // ===== 不透明ハンドル =====
@@ -189,24 +190,6 @@ extern "C"
     // Main analysis function: internally streams all frames, calls callbacks
     // Returns: 0=normal completion, -1=error
     SCANNER_API int scanner_scan(ScannerHandle h, const ScanHandlers* handlers);
-
-    // Debug: Save HP gauge ROI images for a specific frame
-    // Seeks to frame_number, normalizes, crops P1/P2 HP ROIs,
-    // and saves them as <TEMP>/st6-trainer/hp_p1|p2_f<frame>.png
-    // Returns: 0=success, -1=error
-    SCANNER_API int scanner_save_roi_hp_gauge(ScannerHandle h, int frame_number);
-
-    // Debug: Save Drive gauge ROI images for a specific frame
-    // Seeks to frame_number, normalizes, crops P1/P2 Drive ROIs,
-    // and saves them as <TEMP>/st6-trainer/drive_p1|p2_f<frame>.png
-    // Returns: 0=success, -1=error
-    SCANNER_API int scanner_save_roi_drive_gauge(ScannerHandle h, int frame_number);
-
-    // Debug: Save SA gauge ROI images for a specific frame
-    // Seeks to frame_number, normalizes, crops P1/P2 SA ROIs,
-    // and saves them as <TEMP>/st6-trainer/sa_p1|p2_f<frame>.png
-    // Returns: 0=success, -1=error
-    SCANNER_API int scanner_save_roi_sa_gauge(ScannerHandle h, int frame_number);
 
 #ifdef __cplusplus
 }
