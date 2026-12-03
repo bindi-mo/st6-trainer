@@ -144,6 +144,10 @@ struct ScannerImpl
     unique_ptr<DriveGaugeDetector> drive_gauge_detector;
     bool drive_gauge_detector_initialized;
 
+    // HP gauge detector (Phase 6 - frame-length based)
+    unique_ptr<HpGaugeDetector> hp_gauge_detector;
+    bool hp_gauge_detector_initialized;
+
     // Frame meter detector (Phase 4)
     unique_ptr<FrameMeterDetector> frame_meter_detector;
     bool frame_meter_detector_initialized;
@@ -215,6 +219,7 @@ struct ScannerImpl
                     gauge_detector_initialized(false),
                     drive_gauge_detector_initialized(false),
                     frame_meter_detector_initialized(false),
+                    hp_gauge_detector_initialized(false),
                     char_templates_loaded(false),
                     round_logo_templates_loaded(false),
                         current_round_state(RoundState::WAIT_FIGHT_LOGO),
@@ -1509,7 +1514,7 @@ extern "C"
                         gc.sa_hsv_min = Scalar(100, 50, 50);
                         gc.sa_hsv_max = Scalar(130, 255, 255);
                         gc.occluded_threshold = impl->config.gauge_occluded_threshold;
-                        gc.min_confidence = 0.5;
+                        gc.min_confidence = 0.3;
                         impl->gauge_detector->set_config(gc);
                         impl->gauge_detector_initialized = true;
                     }
@@ -1522,6 +1527,17 @@ extern "C"
                             cout << "[Scanner] Drive gauge detector initialized" << endl;
                         } else {
                             cout << "[Scanner] Drive gauge detector initialization failed" << endl;
+                        }
+                    }
+
+                    // Initialize HP gauge detector (frame-length based, Phase 6)
+                    if (!impl->hp_gauge_detector_initialized) {
+                        impl->hp_gauge_detector = make_unique<HpGaugeDetector>();
+                        if (impl->hp_gauge_detector->initialize(impl->template_pack_path)) {
+                            impl->hp_gauge_detector_initialized = true;
+                            cout << "[Scanner] HP gauge detector initialized" << endl;
+                        } else {
+                            cout << "[Scanner] HP gauge detector initialization failed" << endl;
                         }
                     }
 
@@ -1641,42 +1657,38 @@ extern "C"
 
                     double hp_p1 = 1.0, hp_p2 = 1.0;
                     if (impl->gauge_detector && impl->gauge_detector_initialized) {
-                        int upper_y_start = std::max(0, impl->top_y_offset_px - 10);
-                        int upper_y_end = impl->top_y_offset_px + 160;
-                        int lower_y_start = impl->bottom_y_offset_px;
-                        int lower_y_end = impl->config.canonical_height;
+                        FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame,
+                                                                          impl->top_y_offset_px,
+                                                                          impl->bottom_y_offset_px);
 
-                        FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame, upper_y_start, upper_y_end, lower_y_start, lower_y_end);
-
-                        std::cerr << "[Gauge] frame=" << impl->current_frame
-                                  << " hp_p1=" << gauges.hp_p1.value << " conf=" << gauges.hp_p1.confidence
-                                  << " hp_p2=" << gauges.hp_p2.value << " conf=" << gauges.hp_p2.confidence
-                                  << " sa_p1=" << gauges.sa_p1.value << " conf=" << gauges.sa_p1.confidence
-                                  << " sa_p2=" << gauges.sa_p2.value << " conf=" << gauges.sa_p2.confidence
-                                  << " drive_p1=" << gauges.drive_p1.value << " drive_p2=" << gauges.drive_p2.value << std::endl;
-
-                        hp_p1 = gauges.hp_p1.value;
                         tel->drive_p1 = gauges.drive_p1.value * 6.0;
                         tel->sa_p1 = static_cast<int>(std::round(gauges.sa_p1.value * 3.0));
                         if (tel->sa_p1 < 0) tel->sa_p1 = 0;
                         if (tel->sa_p1 > 3) tel->sa_p1 = 3;
                         tel->burnout_p1 = gauges.in_burnout_p1 ? 1 : 0;
 
-                        hp_p2 = gauges.hp_p2.value;
                         tel->drive_p2 = gauges.drive_p2.value * 6.0;
                         tel->sa_p2 = static_cast<int>(std::round(gauges.sa_p2.value * 3.0));
                         if (tel->sa_p2 < 0) tel->sa_p2 = 0;
                         if (tel->sa_p2 > 3) tel->sa_p2 = 3;
                         tel->burnout_p2 = gauges.in_burnout_p2 ? 1 : 0;
                     } else {
-                        hp_p1 = 1.0;
                         tel->drive_p1 = 6.0;
                         tel->sa_p1 = 3;
                         tel->burnout_p1 = 0;
-                        hp_p2 = 1.0;
                         tel->drive_p2 = 6.0;
                         tel->sa_p2 = 3;
                         tel->burnout_p2 = 0;
+                    }
+
+                    // HP gauge detector (frame-length based, Phase 6) - overrides HSV-based values
+                    if (impl->hp_gauge_detector_initialized && impl->hp_gauge_detector) {
+                        HpGaugeReading p1_hp, p2_hp;
+                        impl->hp_gauge_detector->detect(norm_result.normalized_frame,
+                                                        impl->top_y_offset_px,
+                                                        p1_hp, p2_hp);
+                        hp_p1 = p1_hp.value;
+                        hp_p2 = p2_hp.value;
                     }
 
                     // Drive gauge detector (mask-based, Phase 5) - overrides HSV-based values

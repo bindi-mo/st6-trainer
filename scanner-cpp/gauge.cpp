@@ -21,7 +21,7 @@ namespace st6
         config_.sa_hsv_min = Scalar(100, 50, 50);   // 青 SA ゲージ
         config_.sa_hsv_max = Scalar(130, 255, 255);
         config_.occluded_threshold = 10;
-        config_.min_confidence = 0.5;
+        config_.min_confidence = 0.3;
     }
 
     GaugeDetector::~GaugeDetector() {}
@@ -31,37 +31,11 @@ namespace st6
         config_ = cfg;
     }
 
-    double GaugeDetector::compute_fill_ratio(const Mat &mask, int total_width)
-    {
-        if (total_width <= 0)
-            return 0.0;
-
-        // 左から右への連続した白ピクセル数を測定 (ゲージは左から充填される)
-        int fill_px = 0;
-        for (int x = 0; x < total_width; x++)
-        {
-            bool column_has_white = false;
-            for (int y = 0; y < mask.rows; y++)
-            {
-                if (mask.at<uchar>(y, x) > 0)
-                {
-                    column_has_white = true;
-                    break;
-                }
-            }
-            if (column_has_white)
-                fill_px++;
-            else
-                break; // 最初の空き列でストップ
-        }
-
-        return static_cast<double>(fill_px) / static_cast<double>(total_width);
-    }
-
-    GaugeReading GaugeDetector::detect_gauge_bar(const Mat &hsv_roi,
-                                                 const Scalar &hsv_min,
-                                                 const Scalar &hsv_max,
-                                                 int gauge_height_px)
+            GaugeReading GaugeDetector::detect_gauge_bar(const Mat &hsv_roi,
+                                                         const Scalar &hsv_min,
+                                                         const Scalar &hsv_max,
+                                                         int gauge_height_px,
+                                                         bool fill_from_right)
     {
         GaugeReading reading;
         reading.value = 0.0;
@@ -90,8 +64,51 @@ namespace st6
         int white_px = countNonZero(bar_region);
         reading.fill_px = white_px;
 
-        // 充填率 (左からの連続充填を優先)
-        double fill_ratio = compute_fill_ratio(bar_region, total_width);
+        // 充填率 (左から、または右からの連続充填を優先)
+        double fill_ratio;
+        if (fill_from_right) {
+            // 右端から左へ測定 (P2 用)
+            int leftmost_white = -1;
+            for (int x = total_width - 1; x >= 0; x--)
+            {
+                bool column_has_white = false;
+                for (int y = 0; y < bar_region.rows; y++)
+                {
+                    if (bar_region.at<uchar>(y, x) > 0)
+                    {
+                        column_has_white = true;
+                        break;
+                    }
+                }
+                if (column_has_white)
+                    leftmost_white = x;
+            }
+            if (leftmost_white < 0)
+                fill_ratio = 0.0;
+            else
+                fill_ratio = static_cast<double>(total_width - leftmost_white) / static_cast<double>(total_width);
+        } else {
+            // 左端から右へ測定 (P1 用)
+            int rightmost_white = -1;
+            for (int x = 0; x < total_width; x++)
+            {
+                bool column_has_white = false;
+                for (int y = 0; y < bar_region.rows; y++)
+                {
+                    if (bar_region.at<uchar>(y, x) > 0)
+                    {
+                        column_has_white = true;
+                        break;
+                    }
+                }
+                if (column_has_white)
+                    rightmost_white = x;
+            }
+            if (rightmost_white < 0)
+                fill_ratio = 0.0;
+            else
+                fill_ratio = static_cast<double>(rightmost_white + 1) / static_cast<double>(total_width);
+        }
         reading.value = std::min(std::max(fill_ratio, 0.0), 1.0);
 
         // 信頼度: ゲージ領域に十分な色が検出できたか
@@ -119,8 +136,7 @@ namespace st6
     }
 
     FrameGauges GaugeDetector::detect(const Mat &frame,
-                                      int upper_y_start, int upper_y_end,
-                                      int lower_y_start, int lower_y_end)
+                                      int top_y_offset_px, int bottom_y_offset_px)
     {
         FrameGauges gauges;
         memset(&gauges, 0, sizeof(gauges));
@@ -132,44 +148,44 @@ namespace st6
         else
             hsv = frame.clone();
 
-        // 上部 HUD 領域 (HP/Drive/キャラ名)
-        Mat upper_roi = hsv.rowRange(upper_y_start, upper_y_end);
+        int gauge_h = 30; // ゲージバーの高さ (ピクセル)
 
-        // 下部 HUD 領域 (SA/フレームメーター)
-        Mat lower_roi = hsv.rowRange(lower_y_start, lower_y_end);
+        // HUD オフセット定数 (scanner.cpp の hud_offset 名前空間と同値)
+        constexpr int TIMER_TOP_X = 912;
+        constexpr int HP_GAUGE_Y = 54;
 
-        // P1 ゲージ (左側: x 0-960)
-        Mat p1_upper = upper_roi.colRange(0, upper_roi.cols / 2);
-        Mat p1_lower = lower_roi.colRange(0, lower_roi.cols / 2);
+        // P1/P2 の X 範囲 (画面を左右で分割)
+        int p1_x_start = 0, p1_x_end = frame.cols / 2;
+        int p2_x_start = frame.cols / 2, p2_x_end = frame.cols;
 
-        // P2 ゲージ (右側: x 960-1920)
-        Mat p2_upper = upper_roi.colRange(upper_roi.cols / 2, upper_roi.cols);
-        Mat p2_lower = lower_roi.colRange(lower_roi.cols / 2, lower_roi.cols);
+        // ヘルパー: ROI の Y 範囲をフレーム境界内にクランプ
+        auto clamp_roi_y = [&](int y_start, int y_end) {
+            y_start = std::max(0, std::min(y_start, frame.rows - 1));
+            y_end = std::max(y_start + 1, std::min(y_end, frame.rows));
+            return std::make_pair(y_start, y_end);
+        };
 
-        // HP ゲージ: 上部領域の上部 (y 0-30% of upper band)
-        int hp_h = max(1, (upper_y_end - upper_y_start) / 4);
-        Mat p1_hp_roi = p1_upper.rowRange(0, hp_h);
-        Mat p2_hp_roi = p2_upper.rowRange(0, hp_h);
+        // ===== HP ゲージ =====
+        // Y 位置: top_y_offset_px + HP_GAUGE_Y (hud_offset 定数使用)
+        int hp_y = top_y_offset_px + HP_GAUGE_Y;
+        auto [hp_ys, hp_ye] = clamp_roi_y(hp_y, hp_y + gauge_h);
 
-        gauges.hp_p1 = detect_gauge_bar(p1_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max, hp_h);
-        gauges.hp_p2 = detect_gauge_bar(p2_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max, hp_h);
+        Mat p1_hp_roi = hsv.rowRange(hp_ys, hp_ye).colRange(p1_x_start, p1_x_end);
+        Mat p2_hp_roi = hsv.rowRange(hp_ys, hp_ye).colRange(p2_x_start, p2_x_end);
 
-        // Drive ゲージ: 上部領域の中部
-        int drive_y_start = hp_h;
-        int drive_h = max(1, (upper_y_end - upper_y_start) / 4);
-        Mat p1_drive_roi = p1_upper.rowRange(drive_y_start, drive_y_start + drive_h);
-        Mat p2_drive_roi = p2_upper.rowRange(drive_y_start, drive_y_start + drive_h);
+        gauges.hp_p1 = detect_gauge_bar(p1_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max, gauge_h, false);
+        gauges.hp_p2 = detect_gauge_bar(p2_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max, gauge_h, true);
 
-        gauges.drive_p1 = detect_gauge_bar(p1_drive_roi, config_.drive_hsv_min, config_.drive_hsv_max, drive_h);
-        gauges.drive_p2 = detect_gauge_bar(p2_drive_roi, config_.drive_hsv_min, config_.drive_hsv_max, drive_h);
+        // ===== SA ゲージ =====
+        // Y 位置: bottom_y_offset_px (キャリブレーションで検出された SA ブラケット位置)
+        int sa_y = bottom_y_offset_px;
+        auto [sa_ys, sa_ye] = clamp_roi_y(sa_y, sa_y + gauge_h);
 
-        // SA ゲージ: 下部領域
-        int sa_h = max(1, (lower_y_end - lower_y_start) / 3);
-        Mat p1_sa_roi = p1_lower.rowRange(0, sa_h);
-        Mat p2_sa_roi = p2_lower.rowRange(0, sa_h);
+        Mat p1_sa_roi = hsv.rowRange(sa_ys, sa_ye).colRange(p1_x_start, p1_x_end);
+        Mat p2_sa_roi = hsv.rowRange(sa_ys, sa_ye).colRange(p2_x_start, p2_x_end);
 
-        gauges.sa_p1 = detect_gauge_bar(p1_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, sa_h);
-        gauges.sa_p2 = detect_gauge_bar(p2_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, sa_h);
+        gauges.sa_p1 = detect_gauge_bar(p1_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, gauge_h);
+        gauges.sa_p2 = detect_gauge_bar(p2_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, gauge_h);
 
         // バーンアウト判定 (HP ゲージ領域の赤検出)
         gauges.in_burnout_p1 = detect_burnout(p1_hp_roi) ? 1 : 0;
@@ -180,16 +196,12 @@ namespace st6
             gauges.hp_p1.value = 0.0;
         if (gauges.hp_p2.confidence < config_.min_confidence)
             gauges.hp_p2.value = 0.0;
-        if (gauges.drive_p1.confidence < config_.min_confidence)
-            gauges.drive_p1.value = 0.0;
-        if (gauges.drive_p2.confidence < config_.min_confidence)
-            gauges.drive_p2.value = 0.0;
         if (gauges.sa_p1.confidence < config_.min_confidence)
             gauges.sa_p1.value = 0.0;
         if (gauges.sa_p2.confidence < config_.min_confidence)
             gauges.sa_p2.value = 0.0;
 
-        // SA ゲージ値を整数化 (0-3 段階など)
+        // SA ゲージ値を整数化 (0-3 段階)
         gauges.sa_p1.value = std::round(gauges.sa_p1.value * 3.0) / 3.0;
         gauges.sa_p2.value = std::round(gauges.sa_p2.value * 3.0) / 3.0;
 
@@ -533,6 +545,122 @@ std::vector<cv::Point> DriveGaugeDetector::shrink_contour(const std::vector<cv::
     inner_contour.push_back(cv::Point(inner_rect.x, inner_rect.y + inner_rect.height));
 
     return inner_contour;
+}
+
+// ===== HpGaugeDetector Implementation =====
+
+HpGaugeDetector::HpGaugeDetector()
+{
+    p1_full_pixels_ = 0;
+    p2_full_pixels_ = 0;
+}
+
+HpGaugeDetector::~HpGaugeDetector() {}
+
+void HpGaugeDetector::set_config(const HpGaugeConfig &cfg)
+{
+    config_ = cfg;
+}
+
+bool HpGaugeDetector::initialize(const std::string &template_pack_path)
+{
+    // P1 マスター画像読み込み
+    std::string p1_path = template_pack_path + "/anchor/upper_p1_full_hp.png";
+    cv::Mat p1_master = cv::imread(p1_path, cv::IMREAD_GRAYSCALE);
+    if (p1_master.empty()) {
+        std::cerr << "[HpGauge] Failed to load P1 master: " << p1_path << std::endl;
+        return false;
+    }
+
+    // P2 マスター画像読み込み
+    std::string p2_path = template_pack_path + "/anchor/upper_p2_full_hp.png";
+    cv::Mat p2_master = cv::imread(p2_path, cv::IMREAD_GRAYSCALE);
+    if (p2_master.empty()) {
+        std::cerr << "[HpGauge] Failed to load P2 master: " << p2_path << std::endl;
+        return false;
+    }
+
+    // 満タン時のバー色ピクセル数を記録
+    cv::Mat p1_binary, p2_binary;
+    cv::threshold(p1_master, p1_binary, config_.bar_threshold, 255, cv::THRESH_BINARY);
+    cv::threshold(p2_master, p2_binary, config_.bar_threshold, 255, cv::THRESH_BINARY);
+    p1_full_pixels_ = cv::countNonZero(p1_binary);
+    p2_full_pixels_ = cv::countNonZero(p2_binary);
+
+    std::cout << "[HpGauge] Initialized: P1 full_pixels=" << p1_full_pixels_
+              << " P2 full_pixels=" << p2_full_pixels_ << std::endl;
+
+    return true;
+}
+
+void HpGaugeDetector::detect(const cv::Mat &normalized_frame,
+                             int top_y_offset_px,
+                             HpGaugeReading &out_p1,
+                             HpGaugeReading &out_p2)
+{
+    // 結果を初期化
+    out_p1 = HpGaugeReading{};
+    out_p2 = HpGaugeReading{};
+
+    // ROI 位置計算 (hud_offset 定数使用)
+    constexpr int TIMER_TOP_X = 912;
+    constexpr int HP_GAUGE_P1 = -745;
+    constexpr int HP_GAUGE_P2 = 133;
+    constexpr int HP_GAUGE_Y = 54;
+
+    int p1_x = TIMER_TOP_X + HP_GAUGE_P1;  // 167
+    int p2_x = TIMER_TOP_X + HP_GAUGE_P2;  // 1045
+    int hp_y = top_y_offset_px + HP_GAUGE_Y;
+    int hp_w = config_.gauge_width;   // テンプレート幅 (704)
+    int hp_h = config_.gauge_height;  // 36
+
+    // フレーム境界チェック
+    if (p1_x < 0 || p1_x + hp_w > normalized_frame.cols ||
+        p2_x < 0 || p2_x + hp_w > normalized_frame.cols ||
+        hp_y < 0 || hp_y + hp_h > normalized_frame.rows) {
+        std::cerr << "[HpGauge] ROI out of bounds: p1_x=" << p1_x
+                  << " p2_x=" << p2_x << " hp_y=" << hp_y << std::endl;
+        return;
+    }
+
+    // ROI 切り出し
+    cv::Mat p1_roi = normalized_frame(cv::Rect(p1_x, hp_y, hp_w, hp_h));
+    cv::Mat p2_roi = normalized_frame(cv::Rect(p2_x, hp_y, hp_w, hp_h));
+
+    // グレースケール変換
+    cv::Mat p1_gray, p2_gray;
+    cv::cvtColor(p1_roi, p1_gray, cv::COLOR_BGR2GRAY);
+    cv::cvtColor(p2_roi, p2_gray, cv::COLOR_BGR2GRAY);
+
+    // 二値化 (バー色を検出)
+    cv::Mat p1_bar_mask, p2_bar_mask;
+    cv::threshold(p1_gray, p1_bar_mask, config_.bar_threshold, 255, cv::THRESH_BINARY);
+    cv::threshold(p2_gray, p2_bar_mask, config_.bar_threshold, 255, cv::THRESH_BINARY);
+
+    // ノイズ除去
+    cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
+    cv::morphologyEx(p1_bar_mask, p1_bar_mask, cv::MORPH_OPEN, kernel);
+    cv::morphologyEx(p2_bar_mask, p2_bar_mask, cv::MORPH_OPEN, kernel);
+
+    // バー色ピクセル数をカウント
+    int p1_bar_px = cv::countNonZero(p1_bar_mask);
+    int p2_bar_px = cv::countNonZero(p2_bar_mask);
+
+    // 満タン時のピクセル数と比較して残率を算出
+    out_p1.value = p1_full_pixels_ > 0
+                       ? std::clamp(static_cast<double>(p1_bar_px) / static_cast<double>(p1_full_pixels_), 0.0, 1.0)
+                       : 0.0;
+    out_p2.value = p2_full_pixels_ > 0
+                       ? std::clamp(static_cast<double>(p2_bar_px) / static_cast<double>(p2_full_pixels_), 0.0, 1.0)
+                       : 0.0;
+
+    // 信頼度
+    out_p1.confidence = (out_p1.value > 0.0) ? 1.0 : 0.0;
+    out_p2.confidence = (out_p2.value > 0.0) ? 1.0 : 0.0;
+
+    // 遮蔽判定
+    out_p1.occluded = (out_p1.value < config_.min_confidence);
+    out_p2.occluded = (out_p2.value < config_.min_confidence);
 }
 
 } // namespace st6

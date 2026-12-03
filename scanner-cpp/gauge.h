@@ -60,11 +60,10 @@ namespace st6
         void set_config(const GaugeConfig &cfg);
 
         // フレームからゲージを読み取り (canonical 1920x1080 想定)
-        // upper_roi_y: 上部 HUD バンドの Y 範囲 [start, end)
-        // lower_roi_y: 下部 HUD バンドの Y 範囲 [start, end)
+        // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標
+        // bottom_y_offset_px: キャリブレーション由来の lower SA バー Y 座標
         FrameGauges detect(const cv::Mat &frame,
-                           int upper_y_start, int upper_y_end,
-                           int lower_y_start, int lower_y_end);
+                           int top_y_offset_px, int bottom_y_offset_px);
 
     private:
         GaugeConfig config_;
@@ -73,7 +72,8 @@ namespace st6
         GaugeReading detect_gauge_bar(const cv::Mat &hsv_roi,
                                       const cv::Scalar &hsv_min,
                                       const cv::Scalar &hsv_max,
-                                      int gauge_height_px);
+                                      int gauge_height_px,
+                                      bool fill_from_right = false);
 
         // バーンアウト判定 (ゲージが赤/点滅状態)
         bool detect_burnout(const cv::Mat &hsv_roi);
@@ -195,6 +195,62 @@ namespace st6
         std::array<std::deque<double>, 6> p2_history_;
         std::deque<double> p1_total_history_;
         std::deque<double> p2_total_history_;
+    };
+
+    // ===== HP Gauge Detector (Frame-length based) =====
+
+    // HPゲージ検出結果 (1プレイヤー分)
+    struct HpGaugeReading
+    {
+        double value;        // 0.0-1.0 (HP残量)
+        double confidence;   // 検出信頼度 (0.0-1.0)
+        bool occluded;       // 遮蔽判定
+    };
+
+    // HPゲージ設定
+    struct HpGaugeConfig
+    {
+        // バー検出の二値化閾値 (グレースケール)
+        int bar_threshold = 100;
+
+        // 最小信頼度
+        double min_confidence = 0.3;
+
+        // ゲージサイズ (テンプレート画像サイズと一致)
+        int gauge_width = 704;
+        int gauge_height = 36;
+    };
+
+    // HPゲージ検出器 (バー色ピクセル数ベース)
+    class HpGaugeDetector
+    {
+    public:
+        HpGaugeDetector();
+        ~HpGaugeDetector();
+
+        // テンプレートから P1/P2 マスター画像を読み込み、満タン時のピクセル数を記録
+        bool initialize(const std::string &template_pack_path);
+
+        // 正規化フレームからHPゲージを検出 (P1/P2 同時)
+        // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標
+        void detect(const cv::Mat &normalized_frame,
+                    int top_y_offset_px,
+                    HpGaugeReading &out_p1,
+                    HpGaugeReading &out_p2);
+
+        // 設定を適用
+        void set_config(const HpGaugeConfig &cfg);
+
+    private:
+        // P1/P2 別々の満タン時バー色ピクセル数
+        int p1_full_pixels_;
+        int p2_full_pixels_;
+
+        HpGaugeConfig config_;
+
+        // 枠線長を測定 (左端または右端から)
+        double measure_frame_length(const cv::Mat &hsv_roi,
+                                    bool from_right) const;
     };
 
 } // namespace st6

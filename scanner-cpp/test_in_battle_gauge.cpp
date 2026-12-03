@@ -107,7 +107,7 @@ int main(int argc, char* argv[])
     config.on_calib_failure = CALIB_ASK;
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;
-    config.max_frames = 0; // All frames, stop at Round 1 end
+    config.max_frames = 600; // Stop 600 frames (10 sec @ 60fps) after round start
 
     ScannerHandle handle = scanner_open(video_path, &config);
     if (!handle)
