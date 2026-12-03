@@ -12,7 +12,7 @@ namespace hud_offset {
     constexpr int HP_GAUGE_Y = 14;         // HPゲージ Yオフセット (タイマー上端から)
     constexpr int DRIVE_GAUGE_P1 = -352;   // ドライブゲージ P1 Xオフセット (タイマー左上から)
     constexpr int DRIVE_GAUGE_P2 = 112;    // ドライブゲージ P2 Xオフセット (タイマー左上から)
-    constexpr int DRIVE_GAUGE_Y = 67;      // ドライブゲージ Yオフセット (タイマー上端から)
+    constexpr int DRIVE_GAUGE_Y = 65;      // ドライブゲージ Yオフセット (タイマー上端から)
     constexpr int CTRL_ICON_P1_X = -706;   // 操作タイプアイコン P1 Xオフセット
     constexpr int CTRL_ICON_P2_X = 766;    // 操作タイプアイコン P2 Xオフセット
     constexpr int CTRL_ICON_Y = -27;       // 操作タイプアイコン Yオフセット

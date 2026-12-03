@@ -424,12 +424,6 @@ namespace st6
         out_p1.burnout = p1_burnout;
         out_p2.burnout = p2_burnout;
 
-        // バーンアウト時は残量 0 で即返却
-        if (p1_burnout && p2_burnout)
-        {
-            return;
-        }
-
         // ステップ 2-3: ゲージ色マスク生成
         cv::Mat p1_gauge_mask, p2_gauge_mask;
         cv::inRange(p1_hsv, config_.gauge_hsv_min, config_.gauge_hsv_max, p1_gauge_mask);

@@ -1720,7 +1720,7 @@ extern "C"
 #ifdef SCANNER_DEBUG
     // Helper: save a single ROI image with bounds check
     static void save_roi_image(const Mat &normalized, const string &out_dir,
-                               const string &gauge, const string &player, int frame_number,
+                               const string &type, const string &player, int frame_number,
                                int x, int y, int w, int h)
     {
         Rect roi(x, y, w, h);
@@ -1728,7 +1728,7 @@ extern "C"
             roi.x + roi.width <= normalized.cols &&
             roi.y + roi.height <= normalized.rows)
         {
-            string path = out_dir + "\\" + gauge + "_" + player + "_f" + to_string(frame_number) + ".png";
+            string path = out_dir + "\\" + type + "_" + player + "_f" + to_string(frame_number) + ".png";
             imwrite(path, normalized(roi));
         }
     }
@@ -1749,6 +1749,7 @@ extern "C"
             return;
         }
 
+#ifdef SCANNER_DEBUG
         // Debug: Save gauge ROI images using actual detection values (same as detectors use)
         // Every 60 frames only (to avoid saving every frame)
         if (impl->debug_save_roi && impl->current_frame % 60 == 0)
@@ -1782,8 +1783,8 @@ extern "C"
             int p2_drive_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2;
             int drive_w = impl->drive_gauge_detector ? impl->drive_gauge_detector->get_gauge_width() : 337;
             int drive_h = impl->drive_gauge_detector ? impl->drive_gauge_detector->get_gauge_height() : 22;
-            save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p1", frame_number, p1_drive_x, drive_y, drive_w, drive_h);
-            save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p2", frame_number, p2_drive_x, drive_y, drive_w, drive_h);
+            save_roi_image(norm_result.normalized_frame, out_dir, "dg", "p1", frame_number, p1_drive_x, drive_y, drive_w, drive_h);
+            save_roi_image(norm_result.normalized_frame, out_dir, "dg", "p2", frame_number, p2_drive_x, drive_y, drive_w, drive_h);
 
             // SA gauge ROI (same coordinates and size as GaugeDetector::detect)
             int sa_y = bottom_y;
@@ -1792,10 +1793,9 @@ extern "C"
             save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p2", frame_number,
                            SA_GAUGE_P2_X, sa_y, SA_GAUGE_WIDTH, SA_GAUGE_HEIGHT);
 
-            cout << "[Debug] Saved gauge ROI images to " << out_dir << " for frame " << frame_number
-                 << " (top_y=" << top_y << ", bottom_y=" << bottom_y << ")" << endl;
+            cout << "[Debug] Saved gauge ROI images to " << out_dir << " for frame " << frame_number << endl;
         }
-
+#endif
         // Fill telemetry
         memset(tel, 0, sizeof(FrameTelemetryNew));
         tel->frame_number = impl->current_frame;
