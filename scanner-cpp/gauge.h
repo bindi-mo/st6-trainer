@@ -32,12 +32,16 @@ namespace st6
     struct GaugeConfig
     {
         // HSV 範囲 (OpenCV: H 0-179, S 0-255, V 0-255)
-        cv::Scalar hp_hsv_min;   // HP ゲージ (緑/黄)
-        cv::Scalar hp_hsv_max;
+        cv::Scalar hp_hsv_min_p1; // HP ゲージ P1 (赤)
+        cv::Scalar hp_hsv_max_p1;
+        cv::Scalar hp_hsv_min_p2; // HP ゲージ P2 (青)
+        cv::Scalar hp_hsv_max_p2;
         cv::Scalar drive_hsv_min; // Drive ゲージ
         cv::Scalar drive_hsv_max;
-        cv::Scalar sa_hsv_min;   // SA ゲージ (青)
-        cv::Scalar sa_hsv_max;
+        cv::Scalar sa_hsv_min_p1;   // SA ゲージ (赤)
+        cv::Scalar sa_hsv_max_p1;
+        cv::Scalar sa_hsv_min_p2;   // SA ゲージ (青)
+        cv::Scalar sa_hsv_max_p2;
         int occluded_threshold;  // ゲージ遮蔽判定閾値 (ピクセル数)
         double min_confidence;   // 最小信頼度
     };
@@ -111,9 +115,9 @@ namespace st6
     // ドライブゲージ設定
     struct DriveGaugeConfig
     {
-        // HSV 範囲 (オレンジ/黄色のドライブゲージ色)
-        cv::Scalar gauge_hsv_min = cv::Scalar(10, 80, 80);
-        cv::Scalar gauge_hsv_max = cv::Scalar(30, 255, 255);
+        // HSV 範囲 (緑/黄色のドライブゲージ色)
+        cv::Scalar gauge_hsv_min = cv::Scalar(30, 60, 60);
+        cv::Scalar gauge_hsv_max = cv::Scalar(75, 255, 255);
 
         // バーンアウト判定閾値 (外枠マスク領域の平均輝度)
         double burnout_frame_threshold = 50.0;

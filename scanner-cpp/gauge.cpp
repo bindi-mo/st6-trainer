@@ -15,12 +15,16 @@ namespace st6
     GaugeDetector::GaugeDetector()
     {
         // デフォルト設定 (OpenCV HSV: H 0-179, S 0-255, V 0-255)
-        config_.hp_hsv_min = Scalar(40, 50, 50); // 緑/黄 HP ゲージ
-        config_.hp_hsv_max = Scalar(90, 255, 255);
-        config_.drive_hsv_min = Scalar(15, 100, 100); // オレンジ Drive ゲージ
-        config_.drive_hsv_max = Scalar(35, 255, 255);
-        config_.sa_hsv_min = Scalar(100, 50, 50); // 青 SA ゲージ
-        config_.sa_hsv_max = Scalar(130, 255, 255);
+        config_.hp_hsv_min_p1 = cv::Scalar(0, 100, 100); // HP ゲージ P1 (赤)
+        config_.hp_hsv_max_p1 = cv::Scalar(10, 255, 255);
+        config_.hp_hsv_min_p2 = cv::Scalar(100, 100, 100); // HP ゲージ P2 (青)
+        config_.hp_hsv_max_p2 = cv::Scalar(130, 255, 255);
+        config_.drive_hsv_min = Scalar(160, 100, 100); // 黄緑 Drive ゲージ
+        config_.drive_hsv_max = Scalar(175, 255, 255);
+        config_.sa_hsv_min_p1 = Scalar(100, 50, 50); // 赤 SA ゲージ
+        config_.sa_hsv_max_p1 = Scalar(130, 255, 255);
+        config_.sa_hsv_min_p2 = Scalar(35, 80, 80); // 青 SA ゲージ
+        config_.sa_hsv_max_p2 = Scalar(70, 255, 255);
         config_.occluded_threshold = 10;
         config_.min_confidence = 0.3;
     }
@@ -178,9 +182,9 @@ namespace st6
                             .colRange(p1_hp_x, p1_hp_x + hp_p1_size.width);
             p2_hp_roi = hsv.rowRange(p2_hp_ys, p2_hp_ye)
                             .colRange(p2_hp_x, p2_hp_x + hp_p2_size.width);
-            gauges.hp_p1 = detect_gauge_bar(p1_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max,
+            gauges.hp_p1 = detect_gauge_bar(p1_hp_roi, config_.hp_hsv_min_p1, config_.hp_hsv_max_p1,
                                             hp_p1_size.height, false);
-            gauges.hp_p2 = detect_gauge_bar(p2_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max,
+            gauges.hp_p2 = detect_gauge_bar(p2_hp_roi, config_.hp_hsv_min_p2, config_.hp_hsv_max_p2,
                                             hp_p2_size.height, true);
         }
 
@@ -198,8 +202,8 @@ namespace st6
         Mat p1_sa_roi = hsv.rowRange(sa_ys, sa_ye).colRange(p1_sa_x_start, p1_sa_x_end);
         Mat p2_sa_roi = hsv.rowRange(sa_ys, sa_ye).colRange(p2_sa_x_start, p2_sa_x_end);
 
-        gauges.sa_p1 = detect_gauge_bar(p1_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, SA_GAUGE_HEIGHT, false);
-        gauges.sa_p2 = detect_gauge_bar(p2_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, SA_GAUGE_HEIGHT, true);
+        gauges.sa_p1 = detect_gauge_bar(p1_sa_roi, config_.sa_hsv_min_p1, config_.sa_hsv_max_p1, SA_GAUGE_HEIGHT, true);
+        gauges.sa_p2 = detect_gauge_bar(p2_sa_roi, config_.sa_hsv_min_p2, config_.sa_hsv_max_p2, SA_GAUGE_HEIGHT, false);
 
         // バーンアウト判定 (HP ゲージ領域の赤検出)
         if (!p1_hp_roi.empty())

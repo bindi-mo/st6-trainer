@@ -1558,12 +1558,16 @@ extern "C"
         {
             impl->gauge_detector = make_unique<GaugeDetector>();
             GaugeConfig gc;
-            gc.hp_hsv_min = Scalar(40, 50, 50);
-            gc.hp_hsv_max = Scalar(90, 255, 255);
+            gc.hp_hsv_min_p1 = Scalar(40, 50, 50);
+            gc.hp_hsv_max_p1 = Scalar(90, 255, 255);
+            gc.hp_hsv_min_p2 = Scalar(40, 50, 50);
+            gc.hp_hsv_max_p2 = Scalar(90, 255, 255);
             gc.drive_hsv_min = Scalar(15, 100, 100);
             gc.drive_hsv_max = Scalar(35, 255, 255);
-            gc.sa_hsv_min = Scalar(100, 50, 50);
-            gc.sa_hsv_max = Scalar(130, 255, 255);
+            gc.sa_hsv_min_p1 = Scalar(100, 50, 50);
+            gc.sa_hsv_max_p1 = Scalar(130, 255, 255);
+            gc.sa_hsv_min_p2 = Scalar(100, 50, 50);
+            gc.sa_hsv_max_p2 = Scalar(130, 255, 255);
             gc.occluded_threshold = impl->config.gauge_occluded_threshold;
             gc.min_confidence = 0.3;
             impl->gauge_detector->set_config(gc);
