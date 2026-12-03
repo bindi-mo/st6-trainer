@@ -34,7 +34,7 @@ namespace st6
             GaugeReading GaugeDetector::detect_gauge_bar(const Mat &hsv_roi,
                                                          const Scalar &hsv_min,
                                                          const Scalar &hsv_max,
-                                                         int gauge_height_px,
+                                                         int bar_height_px,
                                                          bool fill_from_right)
     {
         GaugeReading reading;
@@ -53,7 +53,7 @@ namespace st6
         morphologyEx(mask, mask, MORPH_OPEN, kernel);
 
         // ゲージバーの高さ (ROI の下部に配置されていると仮定)
-        int bar_y_start = max(0, hsv_roi.rows - gauge_height_px);
+        int bar_y_start = max(0, hsv_roi.rows - bar_height_px);
         Mat bar_region = mask.rowRange(bar_y_start, hsv_roi.rows);
 
         // 充填率計算
@@ -136,7 +136,8 @@ namespace st6
     }
 
     FrameGauges GaugeDetector::detect(const Mat &frame,
-                                      int top_y_offset_px, int bottom_y_offset_px)
+                                      int top_y_offset_px, int bottom_y_offset_px,
+                                      const Size &hp_p1_size, const Size &hp_p2_size)
     {
         FrameGauges gauges;
         memset(&gauges, 0, sizeof(gauges));
@@ -148,15 +149,10 @@ namespace st6
         else
             hsv = frame.clone();
 
-        int gauge_h = 30; // ゲージバーの高さ (ピクセル)
-
-        // HUD オフセット定数 (scanner.cpp の hud_offset 名前空間と同値)
-        constexpr int TIMER_TOP_X = 912;
+        // HP gauge positions in canonical 1920x1080 coordinates.
+        constexpr int HP_GAUGE_P1_X = 167;
+        constexpr int HP_GAUGE_P2_X = 1045;
         constexpr int HP_GAUGE_Y = 54;
-
-        // P1/P2 の X 範囲 (画面を左右で分割)
-        int p1_x_start = 0, p1_x_end = frame.cols / 2;
-        int p2_x_start = frame.cols / 2, p2_x_end = frame.cols;
 
         // ヘルパー: ROI の Y 範囲をフレーム境界内にクランプ
         auto clamp_roi_y = [&](int y_start, int y_end) {
@@ -168,28 +164,43 @@ namespace st6
         // ===== HP ゲージ =====
         // Y 位置: top_y_offset_px + HP_GAUGE_Y (hud_offset 定数使用)
         int hp_y = top_y_offset_px + HP_GAUGE_Y;
-        auto [hp_ys, hp_ye] = clamp_roi_y(hp_y, hp_y + gauge_h);
-
-        Mat p1_hp_roi = hsv.rowRange(hp_ys, hp_ye).colRange(p1_x_start, p1_x_end);
-        Mat p2_hp_roi = hsv.rowRange(hp_ys, hp_ye).colRange(p2_x_start, p2_x_end);
-
-        gauges.hp_p1 = detect_gauge_bar(p1_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max, gauge_h, false);
-        gauges.hp_p2 = detect_gauge_bar(p2_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max, gauge_h, true);
+        Mat p1_hp_roi, p2_hp_roi;
+        if (hp_p1_size.width > 0 && hp_p1_size.height > 0 &&
+            hp_p2_size.width > 0 && hp_p2_size.height > 0) {
+            auto [p1_hp_ys, p1_hp_ye] = clamp_roi_y(hp_y, hp_y + hp_p1_size.height);
+            auto [p2_hp_ys, p2_hp_ye] = clamp_roi_y(hp_y, hp_y + hp_p2_size.height);
+            p1_hp_roi = hsv.rowRange(p1_hp_ys, p1_hp_ye)
+                            .colRange(HP_GAUGE_P1_X, HP_GAUGE_P1_X + hp_p1_size.width);
+            p2_hp_roi = hsv.rowRange(p2_hp_ys, p2_hp_ye)
+                            .colRange(HP_GAUGE_P2_X, HP_GAUGE_P2_X + hp_p2_size.width);
+            gauges.hp_p1 = detect_gauge_bar(p1_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max,
+                                            hp_p1_size.height, false);
+            gauges.hp_p2 = detect_gauge_bar(p2_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max,
+                                            hp_p2_size.height, true);
+        }
 
         // ===== SA ゲージ =====
         // Y 位置: bottom_y_offset_px (キャリブレーションで検出された SA ブラケット位置)
         int sa_y = bottom_y_offset_px;
-        auto [sa_ys, sa_ye] = clamp_roi_y(sa_y, sa_y + gauge_h);
+        auto [sa_ys, sa_ye] = clamp_roi_y(sa_y, sa_y + SA_GAUGE_HEIGHT);
 
-        Mat p1_sa_roi = hsv.rowRange(sa_ys, sa_ye).colRange(p1_x_start, p1_x_end);
-        Mat p2_sa_roi = hsv.rowRange(sa_ys, sa_ye).colRange(p2_x_start, p2_x_end);
+        // SA ゲージ実位置 (canonical 1920x1080)
+        int p1_sa_x_start = SA_GAUGE_P1_X;
+        int p1_sa_x_end = std::min(p1_sa_x_start + SA_GAUGE_WIDTH, frame.cols);
+        int p2_sa_x_start = SA_GAUGE_P2_X;
+        int p2_sa_x_end = std::min(p2_sa_x_start + SA_GAUGE_WIDTH, frame.cols);
 
-        gauges.sa_p1 = detect_gauge_bar(p1_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, gauge_h);
-        gauges.sa_p2 = detect_gauge_bar(p2_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, gauge_h);
+        Mat p1_sa_roi = hsv.rowRange(sa_ys, sa_ye).colRange(p1_sa_x_start, p1_sa_x_end);
+        Mat p2_sa_roi = hsv.rowRange(sa_ys, sa_ye).colRange(p2_sa_x_start, p2_sa_x_end);
+
+        gauges.sa_p1 = detect_gauge_bar(p1_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, SA_GAUGE_HEIGHT, false);
+        gauges.sa_p2 = detect_gauge_bar(p2_sa_roi, config_.sa_hsv_min, config_.sa_hsv_max, SA_GAUGE_HEIGHT, true);
 
         // バーンアウト判定 (HP ゲージ領域の赤検出)
-        gauges.in_burnout_p1 = detect_burnout(p1_hp_roi) ? 1 : 0;
-        gauges.in_burnout_p2 = detect_burnout(p2_hp_roi) ? 1 : 0;
+        if (!p1_hp_roi.empty())
+            gauges.in_burnout_p1 = detect_burnout(p1_hp_roi) ? 1 : 0;
+        if (!p2_hp_roi.empty())
+            gauges.in_burnout_p2 = detect_burnout(p2_hp_roi) ? 1 : 0;
 
         // ゲージ値が閾値未満なら 0 にクランプ (ノイズ除去)
         if (gauges.hp_p1.confidence < config_.min_confidence)
@@ -553,6 +564,8 @@ HpGaugeDetector::HpGaugeDetector()
 {
     p1_full_pixels_ = 0;
     p2_full_pixels_ = 0;
+    p1_gauge_size_ = cv::Size(0, 0);
+    p2_gauge_size_ = cv::Size(0, 0);
 }
 
 HpGaugeDetector::~HpGaugeDetector() {}
@@ -579,6 +592,9 @@ bool HpGaugeDetector::initialize(const std::string &template_pack_path)
         std::cerr << "[HpGauge] Failed to load P2 master: " << p2_path << std::endl;
         return false;
     }
+
+    p1_gauge_size_ = p1_master.size();
+    p2_gauge_size_ = p2_master.size();
 
     // 満タン時のバー色ピクセル数を記録
     cv::Mat p1_binary, p2_binary;
@@ -611,21 +627,25 @@ void HpGaugeDetector::detect(const cv::Mat &normalized_frame,
     int p1_x = TIMER_TOP_X + HP_GAUGE_P1;  // 167
     int p2_x = TIMER_TOP_X + HP_GAUGE_P2;  // 1045
     int hp_y = top_y_offset_px + HP_GAUGE_Y;
-    int hp_w = config_.gauge_width;   // テンプレート幅 (704)
-    int hp_h = config_.gauge_height;  // 36
+    int p1_hp_w = p1_gauge_size_.width;
+    int p1_hp_h = p1_gauge_size_.height;
+    int p2_hp_w = p2_gauge_size_.width;
+    int p2_hp_h = p2_gauge_size_.height;
 
     // フレーム境界チェック
-    if (p1_x < 0 || p1_x + hp_w > normalized_frame.cols ||
-        p2_x < 0 || p2_x + hp_w > normalized_frame.cols ||
-        hp_y < 0 || hp_y + hp_h > normalized_frame.rows) {
+    if (p1_x < 0 || p1_x + p1_hp_w > normalized_frame.cols ||
+        p2_x < 0 || p2_x + p2_hp_w > normalized_frame.cols ||
+        hp_y < 0 ||
+        hp_y + p1_hp_h > normalized_frame.rows ||
+        hp_y + p2_hp_h > normalized_frame.rows) {
         std::cerr << "[HpGauge] ROI out of bounds: p1_x=" << p1_x
                   << " p2_x=" << p2_x << " hp_y=" << hp_y << std::endl;
         return;
     }
 
     // ROI 切り出し
-    cv::Mat p1_roi = normalized_frame(cv::Rect(p1_x, hp_y, hp_w, hp_h));
-    cv::Mat p2_roi = normalized_frame(cv::Rect(p2_x, hp_y, hp_w, hp_h));
+    cv::Mat p1_roi = normalized_frame(cv::Rect(p1_x, hp_y, p1_hp_w, p1_hp_h));
+    cv::Mat p2_roi = normalized_frame(cv::Rect(p2_x, hp_y, p2_hp_w, p2_hp_h));
 
     // グレースケール変換
     cv::Mat p1_gray, p2_gray;

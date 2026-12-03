@@ -12,6 +12,12 @@
 namespace st6
 {
 
+    // SA gauge ROIs in canonical 1920x1080 coordinates.
+    constexpr int SA_GAUGE_P1_X = 148;
+    constexpr int SA_GAUGE_P2_X = 1518;
+    constexpr int SA_GAUGE_WIDTH = 252;
+    constexpr int SA_GAUGE_HEIGHT = 35;
+
     // 単一ゲージの検出結果
     struct GaugeReading
     {
@@ -63,7 +69,8 @@ namespace st6
         // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標
         // bottom_y_offset_px: キャリブレーション由来の lower SA バー Y 座標
         FrameGauges detect(const cv::Mat &frame,
-                           int top_y_offset_px, int bottom_y_offset_px);
+                           int top_y_offset_px, int bottom_y_offset_px,
+                           const cv::Size &hp_p1_size, const cv::Size &hp_p2_size);
 
     private:
         GaugeConfig config_;
@@ -72,7 +79,7 @@ namespace st6
         GaugeReading detect_gauge_bar(const cv::Mat &hsv_roi,
                                       const cv::Scalar &hsv_min,
                                       const cv::Scalar &hsv_max,
-                                      int gauge_height_px,
+                                      int bar_height_px,
                                       bool fill_from_right = false);
 
         // バーンアウト判定 (ゲージが赤/点滅状態)
@@ -220,9 +227,6 @@ namespace st6
         // 最小信頼度
         double min_confidence = 0.3;
 
-        // ゲージサイズ (テンプレート画像サイズと一致)
-        int gauge_width = 704;
-        int gauge_height = 36;
     };
 
     // HPゲージ検出器 (バー色ピクセル数ベース)
@@ -246,13 +250,15 @@ namespace st6
         void set_config(const HpGaugeConfig &cfg);
 
         // テンプレート画像のサイズを取得
-        int get_gauge_width() const { return config_.gauge_width; }
-        int get_gauge_height() const { return config_.gauge_height; }
+        cv::Size get_p1_gauge_size() const { return p1_gauge_size_; }
+        cv::Size get_p2_gauge_size() const { return p2_gauge_size_; }
 
     private:
         // P1/P2 別々の満タン時バー色ピクセル数
         int p1_full_pixels_;
         int p2_full_pixels_;
+        cv::Size p1_gauge_size_;
+        cv::Size p2_gauge_size_;
 
         HpGaugeConfig config_;
 

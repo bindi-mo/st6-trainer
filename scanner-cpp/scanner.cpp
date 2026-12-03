@@ -124,10 +124,6 @@ struct ScannerImpl
     // Debug: Save gauge ROI images when enabled
     bool debug_save_roi;
 
-    // SA gauge template size (from lower_p1_sa_bracket.png)
-    int sa_template_w_;
-    int sa_template_h_;
-
     // Calibration
     unique_ptr<Calibration> calibration;
     bool calibration_done;
@@ -221,7 +217,6 @@ struct ScannerImpl
 
     ScannerImpl() : fps(0), total_frames(0), current_frame(0),
                     debug_save_roi(false),
-                    sa_template_w_(0), sa_template_h_(0),
                     calibration_done(false), top_y_offset_px(0), bottom_y_offset_px(0),
                     upper_confidence(0.0), lower_confidence(0.0),
                     has_first_frame(false),
@@ -300,30 +295,6 @@ struct ScannerImpl
         if (cfg)
         {
             debug_save_roi = (cfg->debug_save_roi != 0);
-        }
-
-        // Load SA gauge template to get its actual size
-        if (cfg && cfg->template_pack_path)
-        {
-            string sa_path = string(cfg->template_pack_path) + "/anchor/lower_p1_sa_bracket.png";
-            Mat sa_tmpl = imread(sa_path, IMREAD_GRAYSCALE);
-            if (!sa_tmpl.empty())
-            {
-                sa_template_w_ = sa_tmpl.cols;
-                sa_template_h_ = sa_tmpl.rows;
-                cout << "[Scanner] SA template size: " << sa_template_w_ << "x" << sa_template_h_ << endl;
-            }
-            else
-            {
-                sa_template_w_ = 960;
-                sa_template_h_ = 30;
-                cout << "[Scanner] SA template not found, using default: " << sa_template_w_ << "x" << sa_template_h_ << endl;
-            }
-        }
-        else
-        {
-            sa_template_w_ = 960;
-            sa_template_h_ = 30;
         }
 
         // Initialize normalizer
@@ -1724,10 +1695,14 @@ extern "C"
                         int hp_y = top_y + HP_GAUGE_Y;
                         int p1_x = TIMER_TOP_X + HP_GAUGE_P1; // 167
                         int p2_x = TIMER_TOP_X + HP_GAUGE_P2; // 1045
-                        int hp_w = impl->hp_gauge_detector ? impl->hp_gauge_detector->get_gauge_width() : 704;
-                        int hp_h = impl->hp_gauge_detector ? impl->hp_gauge_detector->get_gauge_height() : 36;
-                        save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p1", frame_number, p1_x, hp_y, hp_w, hp_h);
-                        save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p2", frame_number, p2_x, hp_y, hp_w, hp_h);
+                        if (impl->hp_gauge_detector_initialized && impl->hp_gauge_detector) {
+                            cv::Size p1_hp_size = impl->hp_gauge_detector->get_p1_gauge_size();
+                            cv::Size p2_hp_size = impl->hp_gauge_detector->get_p2_gauge_size();
+                            save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p1", frame_number,
+                                           p1_x, hp_y, p1_hp_size.width, p1_hp_size.height);
+                            save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p2", frame_number,
+                                           p2_x, hp_y, p2_hp_size.width, p2_hp_size.height);
+                        }
 
                         // Drive gauge ROI (same as DriveGaugeDetector::detect)
                         constexpr int DRIVE_GAUGE_P1 = -352;
@@ -1741,16 +1716,12 @@ extern "C"
                         save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p1", frame_number, p1_drive_x, drive_y, drive_w, drive_h);
                         save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p2", frame_number, p2_drive_x, drive_y, drive_w, drive_h);
 
-                        // SA gauge ROI (same as GaugeDetector::detect, but using actual template size)
+                        // SA gauge ROI (same coordinates and size as GaugeDetector::detect)
                         int sa_y = bottom_y;
-                        int sa_w = impl->sa_template_w_ > 0 ? impl->sa_template_w_ : 960;
-                        int sa_h = impl->sa_template_h_ > 0 ? impl->sa_template_h_ : 30;
-                        int p1_x_start = 0;
-                        int p1_x_end = p1_x_start + sa_w;
-                        int p2_x_start = norm_result.normalized_frame.cols - sa_w;
-                        int p2_x_end = norm_result.normalized_frame.cols;
-                        save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p1", frame_number, p1_x_start, sa_y, sa_w, sa_h);
-                        save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p2", frame_number, p2_x_start, sa_y, sa_w, sa_h);
+                        save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p1", frame_number,
+                                       SA_GAUGE_P1_X, sa_y, SA_GAUGE_WIDTH, SA_GAUGE_HEIGHT);
+                        save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p2", frame_number,
+                                       SA_GAUGE_P2_X, sa_y, SA_GAUGE_WIDTH, SA_GAUGE_HEIGHT);
 
                         cout << "[Debug] Saved gauge ROI images to " << out_dir << " for frame " << frame_number
                              << " (top_y=" << top_y << ", bottom_y=" << bottom_y << ")" << endl;
@@ -1763,9 +1734,17 @@ extern "C"
 
                     double hp_p1 = 1.0, hp_p2 = 1.0;
                     if (impl->gauge_detector && impl->gauge_detector_initialized) {
+                        cv::Size hp_p1_size;
+                        cv::Size hp_p2_size;
+                        if (impl->hp_gauge_detector_initialized && impl->hp_gauge_detector) {
+                            hp_p1_size = impl->hp_gauge_detector->get_p1_gauge_size();
+                            hp_p2_size = impl->hp_gauge_detector->get_p2_gauge_size();
+                        }
                         FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame,
                                                                           impl->top_y_offset_px,
-                                                                          impl->bottom_y_offset_px);
+                                                                          impl->bottom_y_offset_px,
+                                                                          hp_p1_size,
+                                                                          hp_p2_size);
 
                         tel->drive_p1 = gauges.drive_p1.value * 6.0;
                         tel->sa_p1 = static_cast<int>(std::round(gauges.sa_p1.value * 3.0));
