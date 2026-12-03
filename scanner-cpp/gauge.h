@@ -66,7 +66,7 @@ namespace st6
         void set_config(const GaugeConfig &cfg);
 
         // フレームからゲージを読み取り (canonical 1920x1080 想定)
-        // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標
+        // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標 (TIMER_TOP_Yからのオフセット)
         // bottom_y_offset_px: キャリブレーション由来の lower SA バー Y 座標
         FrameGauges detect(const cv::Mat &frame,
                            int top_y_offset_px, int bottom_y_offset_px,
@@ -152,7 +152,7 @@ namespace st6
         bool initialize(const std::string &template_pack_path);
 
         // 正規化フレームからドライブゲージを検出 (P1/P2 同時)
-        // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標
+        // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標 (TIMER_TOP_Yからのオフセット)
         void detect(const cv::Mat &normalized_frame,
                     int top_y_offset_px,
                     DriveGaugeReading &out_p1,
@@ -240,7 +240,7 @@ namespace st6
         bool initialize(const std::string &template_pack_path);
 
         // 正規化フレームからHPゲージを検出 (P1/P2 同時)
-        // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標
+        // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標 (TIMER_TOP_Yからのオフセット)
         void detect(const cv::Mat &normalized_frame,
                     int top_y_offset_px,
                     HpGaugeReading &out_p1,

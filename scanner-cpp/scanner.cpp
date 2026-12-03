@@ -4,6 +4,7 @@
 #include "input_tracker.h"
 #include "gauge.h"
 #include "frame_meter.h"
+#include "hud_offset.h"
 #include <opencv2/core.hpp>
 #include <opencv2/videoio.hpp>
 #include <opencv2/imgproc.hpp>
@@ -26,25 +27,6 @@ using namespace st6;
 // Thread-local error buffer
 static thread_local string g_last_error;
 
-// HUD offset constants (normalized 1920x1080 coordinate space)
-namespace hud_offset {
-    constexpr int TIMER_TOP_X = 912;
-    constexpr int HP_GAUGE_P1 = -745;
-    constexpr int HP_GAUGE_P2 = 133;
-    constexpr int HP_GAUGE_Y = 54;
-    constexpr int DRIVE_GAUGE_P1 = -352;
-    constexpr int DRIVE_GAUGE_P2 = 114;
-    constexpr int DRIVE_GAUGE_Y = 87;
-    constexpr int CTRL_ICON_P1_X = -706;
-    constexpr int CTRL_ICON_P2_X = 766;
-    constexpr int CTRL_ICON_Y = -27;
-    constexpr int CHAR_NAME_P1_X = -896;
-    constexpr int CHAR_NAME_P2_RIGHT = 993;
-    constexpr int CHAR_NAME_Y = -18;
-    constexpr int SA_GAUGE_Y = 987;      // Absolute coordinate (1080 base)
-    constexpr int FRAME_METER_Y = 799;   // Absolute coordinate
-}
-
 // Simple JSON parser for scanner_config.json
 struct ScannerConfig
 {
@@ -57,16 +39,16 @@ struct ScannerConfig
 
     // Calibration
     CalibrationConfig calib_config = {
-        0.00,   // upper_band_y_start
-        0.25,   // upper_band_y_end
-        0.70,   // lower_band_y_start
-        1.00,   // lower_band_y_end
-        32,     // search_x_tolerance_px
-        0.60,   // confidence_threshold (lowered from 0.90 for better template matching)
-        0.10,   // prominence_threshold
-        2,      // max_dx_px
-        0.80,   // consensus_survival_min
-        2       // consensus_vote_window_px
+        0.00, // upper_band_y_start
+        0.25, // upper_band_y_end
+        0.70, // lower_band_y_start
+        1.00, // lower_band_y_end
+        32,   // search_x_tolerance_px
+        0.60, // confidence_threshold (lowered from 0.90 for better template matching)
+        0.10, // prominence_threshold
+        2,    // max_dx_px
+        0.80, // consensus_survival_min
+        2     // consensus_vote_window_px
     };
 
     // Template thresholds
@@ -77,20 +59,20 @@ struct ScannerConfig
     double threshold_attack_property = 0.90;
 
     // Round detection thresholds
-    int round_timer_gap_frames = 300;     // ラウンド間の最小フレーム間隔
-    int round_duration_frames = 5940;     // 1ラウンドの想定フレーム数（99秒 @60fps）
+    int round_timer_gap_frames = 300; // ラウンド間の最小フレーム間隔
+    int round_duration_frames = 5940; // 1ラウンドの想定フレーム数（99秒 @60fps）
 
     // Max frames for scanning (0 = all frames)
     int max_frames = 0;
 
     // === Quality Gates (Independent Settings) ===
     // Anchor gates
-    double anchor_confidence_threshold = 0.60;      // TM_CCOEFF_NORMED confidence
-    double anchor_prominence_threshold = 0.90;      // Peak prominence
-    int    anchor_max_dx_px = 2;                    // Horizontal deviation tolerance (px)
+    double anchor_confidence_threshold = 0.60; // TM_CCOEFF_NORMED confidence
+    double anchor_prominence_threshold = 0.90; // Peak prominence
+    int anchor_max_dx_px = 2;                  // Horizontal deviation tolerance (px)
 
     // Character name gate
-    double char_name_confidence_threshold = 0.60;   // Template match confidence
+    double char_name_confidence_threshold = 0.60; // Template match confidence
 
     // Control type gate
     double control_type_confidence_threshold = 0.60; // InputTracker confidence
@@ -127,8 +109,8 @@ struct ScannerImpl
     // Calibration
     unique_ptr<Calibration> calibration;
     bool calibration_done;
-    int top_y_offset_px;
-    int bottom_y_offset_px;
+    int top_y_offset;
+    int bottom_y_offset;
     double upper_confidence;
     double lower_confidence;
 
@@ -171,14 +153,14 @@ struct ScannerImpl
     // Round detection state machine (New callback-based API)
     enum class RoundState
     {
-        WAIT_FIGHT_LOGO,    // fight.png 待機（対戦開始）
-        IN_BATTLE,          // 対戦中 - HP、ドライブ、入力を追跡
-            WAIT_NEXT_OR_END,   // ko.png/time_over.png 検出後：round.png/final_round.png(次ラウンド) または wins.png(対戦終了) 待機
-        MATCH_ENDED         // wins.png 検出：解析全終了
+        WAIT_FIGHT_LOGO,  // fight.png 待機（対戦開始）
+        IN_BATTLE,        // 対戦中 - HP、ドライブ、入力を追跡
+        WAIT_NEXT_OR_END, // ko.png/time_over.png 検出後：round.png/final_round.png(次ラウンド) または wins.png(対戦終了) 待機
+        MATCH_ENDED       // wins.png 検出：解析全終了
     };
 
     RoundState current_round_state;
-    bool match_ended;       // wins.png 検出で true になり解析を終了
+    bool match_ended; // wins.png 検出で true になり解析を終了
 
     double prev_hp_p1;
     double prev_hp_p2;
@@ -195,29 +177,29 @@ struct ScannerImpl
     cv::Point ctrl_icon_loc_p1;
     cv::Point ctrl_icon_loc_p2;
 
-        // Calibration state (100 frames after fight.png)
-        int calibration_frames;
-        string pending_char_p1;
-        string pending_char_p2;
-        string pending_control_type_p1;
-        string pending_control_type_p2;
-        double best_char_conf_p1;
-        double best_char_conf_p2;
-        double best_ctrl_conf_p1;
-        double best_ctrl_conf_p2;
+    // Calibration state (100 frames after fight.png)
+    int calibration_frames;
+    string pending_char_p1;
+    string pending_char_p2;
+    string pending_control_type_p1;
+    string pending_control_type_p2;
+    double best_char_conf_p1;
+    double best_char_conf_p2;
+    double best_ctrl_conf_p1;
+    double best_ctrl_conf_p2;
 
-        // Callback handlers (for scanner_scan)
-        ScanHandlers* scan_handlers;
-        void* scan_ctx;
+    // Callback handlers (for scanner_scan)
+    ScanHandlers *scan_handlers;
+    void *scan_ctx;
 
-        // Round/Match results for callbacks
-        RoundResult current_round_result;
-        MatchResult current_match_result;
-        CalibrationResult current_calibration_result;
+    // Round/Match results for callbacks
+    RoundResult current_round_result;
+    MatchResult current_match_result;
+    CalibrationResult current_calibration_result;
 
     ScannerImpl() : fps(0), total_frames(0), current_frame(0),
                     debug_save_roi(false),
-                    calibration_done(false), top_y_offset_px(0), bottom_y_offset_px(0),
+                    calibration_done(false), top_y_offset(0), bottom_y_offset(0),
                     upper_confidence(0.0), lower_confidence(0.0),
                     has_first_frame(false),
                     input_tracker_initialized(false), input_frame_counter(0),
@@ -227,7 +209,7 @@ struct ScannerImpl
                     hp_gauge_detector_initialized(false),
                     char_templates_loaded(false),
                     round_logo_templates_loaded(false),
-                        current_round_state(RoundState::WAIT_FIGHT_LOGO),
+                    current_round_state(RoundState::WAIT_FIGHT_LOGO),
                     match_ended(false),
                     prev_hp_p1(1.0), prev_hp_p2(1.0),
                     round_index(0),
@@ -235,18 +217,18 @@ struct ScannerImpl
                     last_reset_frame(-config.round_timer_gap_frames - 1),
                     character_names_detected(false),
                     detected_char_p1(""),
-                        detected_char_p2(""),
-                        calibration_frames(0),
-                        pending_char_p1(""),
-                        pending_char_p2(""),
-                        pending_control_type_p1(""),
-                        pending_control_type_p2(""),
-                        best_char_conf_p1(0.0),
-                        best_char_conf_p2(0.0),
-                        best_ctrl_conf_p1(0.0),
-                        best_ctrl_conf_p2(0.0),
-                        scan_handlers(nullptr),
-                        scan_ctx(nullptr) {}
+                    detected_char_p2(""),
+                    calibration_frames(0),
+                    pending_char_p1(""),
+                    pending_char_p2(""),
+                    pending_control_type_p1(""),
+                    pending_control_type_p2(""),
+                    best_char_conf_p1(0.0),
+                    best_char_conf_p2(0.0),
+                    best_ctrl_conf_p1(0.0),
+                    best_ctrl_conf_p2(0.0),
+                    scan_handlers(nullptr),
+                    scan_ctx(nullptr) {}
 
     ~ScannerImpl()
     {
@@ -389,12 +371,12 @@ struct ScannerImpl
         // Max frames for scanning
         extract_int("max_frames", config.max_frames);
 
-                // Quality Gates (Independent Settings)
-                extract_double("anchor_confidence_threshold", config.anchor_confidence_threshold);
-                extract_double("anchor_prominence_threshold", config.anchor_prominence_threshold);
-                extract_int("anchor_max_dx_px", config.anchor_max_dx_px);
-                extract_double("char_name_confidence_threshold", config.char_name_confidence_threshold);
-                extract_double("control_type_confidence_threshold", config.control_type_confidence_threshold);
+        // Quality Gates (Independent Settings)
+        extract_double("anchor_confidence_threshold", config.anchor_confidence_threshold);
+        extract_double("anchor_prominence_threshold", config.anchor_prominence_threshold);
+        extract_int("anchor_max_dx_px", config.anchor_max_dx_px);
+        extract_double("char_name_confidence_threshold", config.char_name_confidence_threshold);
+        extract_double("control_type_confidence_threshold", config.control_type_confidence_threshold);
 
         cout << "[Scanner] Config parsed: " << config.canonical_width << "x" << config.canonical_height
              << " fps=" << config.fps << endl;
@@ -770,7 +752,7 @@ struct ScannerImpl
             prev_hp_p2 = hp_p2;
             round_initialized = true;
             last_reset_frame = current_frame;
-                current_round_state = RoundState::WAIT_FIGHT_LOGO;
+            current_round_state = RoundState::WAIT_FIGHT_LOGO;
             return false;
         }
 
@@ -891,7 +873,7 @@ struct ScannerImpl
             Point min_loc, max_loc;
             minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
 
-            //cout << "[Scanner] match_character_name: template=" << ctmpl.name << " conf=" << max_val << endl;
+            // cout << "[Scanner] match_character_name: template=" << ctmpl.name << " conf=" << max_val << endl;
 
             if (max_val > best_conf && max_val > 0.10)
             {
@@ -999,13 +981,13 @@ struct ScannerImpl
             // 実際のスキャンはラウンド開始フレーム（fight.png検出フレーム）から継続
             current_frame = round_start_frame;
 
-                        // ラウンド1開始として状態マシンを初期化（fight.pngは既に検出済み）
-                        round_index = 1;
-                        last_reset_frame = round_start_frame;
-                        current_round_state = RoundState::IN_BATTLE;
-                        round_initialized = true;
-                        cout << "[Scanner] Round state initialized: IN_BATTLE at frame " << round_start_frame
-                             << " (round_index=" << round_index << ")" << endl;
+            // ラウンド1開始として状態マシンを初期化（fight.pngは既に検出済み）
+            round_index = 1;
+            last_reset_frame = round_start_frame;
+            current_round_state = RoundState::IN_BATTLE;
+            round_initialized = true;
+            cout << "[Scanner] Round state initialized: IN_BATTLE at frame " << round_start_frame
+                 << " (round_index=" << round_index << ")" << endl;
         }
 
         cout << "[Scanner] Starting anchor-based calibration..." << endl;
@@ -1037,14 +1019,14 @@ struct ScannerImpl
         CalibrationAnchorResult lower_result = calibration->calibrate_lower(first_frame);
         if (!lower_result.lower_success)
         {
-                g_last_error = "E_CALIB_LOWER_FAILED: " + lower_result.error_message;
+            g_last_error = "E_CALIB_LOWER_FAILED: " + lower_result.error_message;
             cout << "[Scanner] Error: " << g_last_error << endl;
             return false;
         }
 
         // Store calibration results
-        top_y_offset_px = upper_result.top_y_offset_px;
-        bottom_y_offset_px = lower_result.bottom_y_offset_px;
+        top_y_offset = upper_result.top_y_offset;
+        bottom_y_offset = lower_result.bottom_y_offset;
         upper_confidence = upper_result.upper_confidence;
         lower_confidence = lower_result.lower_confidence;
 
@@ -1055,8 +1037,8 @@ struct ScannerImpl
         load_round_logo_templates();
 
         calibration_done = true;
-        cout << "[Scanner] Anchor-based calibration complete: top_y=" << top_y_offset_px
-             << " bottom_y=" << bottom_y_offset_px
+        cout << "[Scanner] Anchor-based calibration complete: top_y=" << top_y_offset
+             << " bottom_y=" << bottom_y_offset
              << " (upper_conf=" << upper_confidence << ", lower_conf=" << lower_confidence << ")" << endl;
 
         return true;
@@ -1082,1048 +1064,1202 @@ extern "C"
 
     // ===== New Callback-based Streaming API Implementation =====
 
-                // Helper: Find fight.png frame and seek to it
-                static bool find_fight_frame(ScannerImpl* impl) {
-                    Mat frame;
-                    int max_attempts = 1000;
+    // Helper: Find fight.png frame and seek to it
+    static bool find_fight_frame(ScannerImpl *impl)
+    {
+        Mat frame;
+        int max_attempts = 1000;
 
-                    impl->cap.set(CAP_PROP_POS_FRAMES, 0);
-                    impl->load_round_logo_templates();
+        impl->cap.set(CAP_PROP_POS_FRAMES, 0);
+        impl->load_round_logo_templates();
 
-                    int fight_w = 0, fight_h = 0;
-                    if (!impl->get_template_size("fight", fight_w, fight_h) || fight_w <= 0 || fight_h <= 0) {
-                        g_last_error = "fight.png template not found or invalid size";
-                        cout << "[Scanner] Error: " << g_last_error << endl;
-                        return false;
+        int fight_w = 0, fight_h = 0;
+        if (!impl->get_template_size("fight", fight_w, fight_h) || fight_w <= 0 || fight_h <= 0)
+        {
+            g_last_error = "fight.png template not found or invalid size";
+            cout << "[Scanner] Error: " << g_last_error << endl;
+            return false;
+        }
+        const int fight_x = 529;
+        const int fight_y = 370;
+        const int fight_margin = 50;
+        cout << "[Scanner] fight.png template size=" << fight_w << "x" << fight_h
+             << " roi origin=(" << fight_x << "," << fight_y << ")" << endl;
+
+        bool found_round_start = false;
+        int round_start_frame = -1;
+
+        for (int i = 0; i < max_attempts; i++)
+        {
+            if (!impl->cap.read(frame) || frame.empty())
+            {
+                break;
+            }
+
+            int x_start = std::max(0, fight_x - fight_margin);
+            int y_start = std::max(0, fight_y - fight_margin);
+            int x_end = std::min(frame.cols, fight_x + fight_w + fight_margin);
+            int y_end = std::min(frame.rows, fight_y + fight_h + fight_margin);
+            if (x_start >= x_end || y_start >= y_end)
+                continue;
+
+            Mat roi = frame.rowRange(y_start, y_end).colRange(x_start, x_end);
+            if (roi.empty())
+                continue;
+
+            Mat gray_roi;
+            if (roi.channels() == 3)
+                cvtColor(roi, gray_roi, COLOR_BGR2GRAY);
+            else
+                gray_roi = roi.clone();
+
+            double conf = impl->match_single_template(gray_roi, "fight");
+            if (conf > 0.60)
+            {
+                round_start_frame = i;
+                found_round_start = true;
+                cout << "[Scanner] Round start detected at frame " << i
+                     << " (logo=fight, conf=" << conf << ")" << endl;
+                break;
+            }
+        }
+
+        if (!found_round_start)
+        {
+            g_last_error = "Could not detect round start frame after " + to_string(max_attempts) + " attempts";
+            cout << "[Scanner] Error: " << g_last_error << endl;
+            return false;
+        }
+
+        // Seek to fight frame
+        impl->cap.set(CAP_PROP_POS_FRAMES, round_start_frame);
+        if (!impl->cap.read(frame) || frame.empty())
+        {
+            g_last_error = "Failed to read round start frame";
+            return false;
+        }
+
+        impl->first_frame = frame.clone();
+        impl->has_first_frame = true;
+        impl->current_frame = round_start_frame;
+
+        // Initialize round state
+        impl->round_index = 1;
+        impl->last_reset_frame = round_start_frame;
+        impl->current_round_state = ScannerImpl::RoundState::WAIT_FIGHT_LOGO;
+        impl->round_initialized = true;
+        cout << "[Scanner] Round state initialized: WAIT_FIGHT_LOGO at frame " << round_start_frame
+             << " (round_index=" << impl->round_index << ")" << endl;
+
+        return true;
+    }
+
+    // Helper: Detect all anchors in a frame
+    static bool detect_all_anchors(ScannerImpl *impl, const Mat &frame, int &top_y, int &bottom_y, int &timer_x, double &upper_conf, double &lower_conf)
+    {
+        if (!impl->calibration)
+        {
+            impl->calibration = make_unique<Calibration>(impl->template_pack_path, impl->config.calib_config);
+        }
+
+        if (!impl->calibration->load_templates())
+        {
+            g_last_error = "Failed to load calibration anchor templates";
+            cout << "[Scanner] Error: " << g_last_error << endl;
+            return false;
+        }
+
+        CalibrationAnchorResult upper_result = impl->calibration->calibrate_upper(frame);
+        if (!upper_result.upper_success)
+        {
+            g_last_error = "E_CALIB_UPPER_FAILED: " + upper_result.error_message;
+            cout << "[Scanner] Error: " << g_last_error << endl;
+            return false;
+        }
+
+        CalibrationAnchorResult lower_result = impl->calibration->calibrate_lower(frame);
+        if (!lower_result.lower_success)
+        {
+            g_last_error = "E_CALIB_LOWER_FAILED: " + lower_result.error_message;
+            cout << "[Scanner] Error: " << g_last_error << endl;
+            return false;
+        }
+
+        top_y = upper_result.top_y_offset;
+        bottom_y = lower_result.bottom_y_offset;
+        upper_conf = upper_result.upper_confidence;
+        lower_conf = lower_result.lower_confidence;
+
+        return true;
+    }
+
+    // Helper: Detect character names
+    static bool detect_char_names(ScannerImpl *impl, const Mat &frame, int top_y, string &char_p1, string &char_p2, double &conf_p1, double &conf_p2)
+    {
+        impl->load_char_name_templates();
+        if (impl->char_templates.empty())
+        {
+            return false;
+        }
+
+        // P1: left side
+        int anchor_x = hud_offset::TIMER_TOP_X;
+        int anchor_y = hud_offset::TIMER_TOP_Y + top_y;
+        int char_p1_x_start = std::max(0, anchor_x + hud_offset::CHAR_NAME_P1_X);
+        int char_p1_x_end = std::min(frame.cols, char_p1_x_start + 192);
+        int char_p1_y_start = std::max(0, anchor_y + hud_offset::CHAR_NAME_Y);
+        int char_p1_y_end = std::min(frame.rows, char_p1_y_start + 20);
+
+        // P2: right side (right-aligned)
+        int char_p2_y_start = char_p1_y_start;
+        int char_p2_y_end = char_p1_y_end;
+
+        string best_p2_name;
+        double best_p2_conf = 0.0;
+
+        for (const auto &ctmpl : impl->char_templates)
+        {
+            // P1
+            Mat roi_p1 = frame.rowRange(char_p1_y_start, char_p1_y_end).colRange(char_p1_x_start, char_p1_x_end);
+            if (!roi_p1.empty())
+            {
+                Mat gray_roi_p1;
+                if (roi_p1.channels() == 3)
+                    cvtColor(roi_p1, gray_roi_p1, COLOR_BGR2GRAY);
+                else
+                    gray_roi_p1 = roi_p1.clone();
+
+                Mat gray_tmpl;
+                if (ctmpl.template_img.channels() == 3)
+                    cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
+                else
+                    gray_tmpl = ctmpl.template_img.clone();
+
+                double scale = static_cast<double>(gray_roi_p1.rows) / static_cast<double>(gray_tmpl.rows);
+                Mat resized_tmpl;
+                resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
+
+                if (resized_tmpl.cols <= gray_roi_p1.cols && resized_tmpl.rows <= gray_roi_p1.rows)
+                {
+                    Mat result;
+                    matchTemplate(gray_roi_p1, resized_tmpl, result, TM_CCOEFF_NORMED);
+                    double min_val, max_val;
+                    Point min_loc, max_loc;
+                    minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
+
+                    if (max_val > conf_p1 && max_val > impl->config.char_name_confidence_threshold)
+                    {
+                        conf_p1 = max_val;
+                        char_p1 = ctmpl.name;
                     }
-                    const int fight_x = 529;
-                    const int fight_y = 370;
-                    const int fight_margin = 50;
-                    cout << "[Scanner] fight.png template size=" << fight_w << "x" << fight_h
-                         << " roi origin=(" << fight_x << "," << fight_y << ")" << endl;
+                }
+            }
 
-                    bool found_round_start = false;
-                    int round_start_frame = -1;
+            // P2: right-aligned (anchor_x + CHAR_NAME_P2_RIGHT を右端基準にする)
+            // 右端揃えなので、P1と同じ固定幅192pxで右端からROIを取る
+            int p2_x_end = anchor_x + hud_offset::CHAR_NAME_P2_RIGHT;
+            int p2_x_start = std::max(0, p2_x_end - 192);
 
-                    for (int i = 0; i < max_attempts; i++) {
-                        if (!impl->cap.read(frame) || frame.empty()) {
-                            break;
-                        }
+            Mat roi_p2 = frame.rowRange(char_p2_y_start, char_p2_y_end).colRange(p2_x_start, p2_x_end);
+            if (!roi_p2.empty())
+            {
+                Mat gray_roi_p2;
+                if (roi_p2.channels() == 3)
+                    cvtColor(roi_p2, gray_roi_p2, COLOR_BGR2GRAY);
+                else
+                    gray_roi_p2 = roi_p2.clone();
 
-                        int x_start = std::max(0, fight_x - fight_margin);
-                        int y_start = std::max(0, fight_y - fight_margin);
-                        int x_end = std::min(frame.cols, fight_x + fight_w + fight_margin);
-                        int y_end = std::min(frame.rows, fight_y + fight_h + fight_margin);
-                        if (x_start >= x_end || y_start >= y_end)
-                            continue;
+                Mat gray_tmpl;
+                if (ctmpl.template_img.channels() == 3)
+                    cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
+                else
+                    gray_tmpl = ctmpl.template_img.clone();
 
-                        Mat roi = frame.rowRange(y_start, y_end).colRange(x_start, x_end);
-                        if (roi.empty())
-                            continue;
+                double scale = static_cast<double>(gray_roi_p2.rows) / static_cast<double>(gray_tmpl.rows);
+                Mat resized_tmpl;
+                resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
 
-                        Mat gray_roi;
-                        if (roi.channels() == 3)
-                            cvtColor(roi, gray_roi, COLOR_BGR2GRAY);
-                        else
-                            gray_roi = roi.clone();
+                if (resized_tmpl.cols <= gray_roi_p2.cols && resized_tmpl.rows <= gray_roi_p2.rows)
+                {
+                    Mat result;
+                    matchTemplate(gray_roi_p2, resized_tmpl, result, TM_CCOEFF_NORMED);
+                    double min_val, max_val;
+                    Point min_loc, max_loc;
+                    minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
 
-                        double conf = impl->match_single_template(gray_roi, "fight");
-                        if (conf > 0.60) {
-                            round_start_frame = i;
-                            found_round_start = true;
-                            cout << "[Scanner] Round start detected at frame " << i
-                                 << " (logo=fight, conf=" << conf << ")" << endl;
-                            break;
-                        }
+                    if (max_val > best_p2_conf && max_val > impl->config.char_name_confidence_threshold)
+                    {
+                        best_p2_conf = max_val;
+                        best_p2_name = ctmpl.name;
                     }
+                }
+            }
+        }
 
-                    if (!found_round_start) {
-                        g_last_error = "Could not detect round start frame after " + to_string(max_attempts) + " attempts";
-                        cout << "[Scanner] Error: " << g_last_error << endl;
-                        return false;
+        if (!best_p2_name.empty())
+        {
+            char_p2 = best_p2_name;
+            conf_p2 = best_p2_conf;
+        }
+
+        return !char_p1.empty() && !char_p2.empty();
+    }
+
+    // Helper: Detect control types
+    static bool detect_control_types(ScannerImpl *impl, const Mat &frame, int top_y, string &ctrl_p1, string &ctrl_p2, double &conf_p1, double &conf_p2)
+    {
+        if (!impl->input_tracker_initialized || !impl->input_tracker)
+        {
+            return false;
+        }
+
+        // Ensure control icon locations are set
+        int anchor_x = hud_offset::TIMER_TOP_X;
+        int anchor_y = top_y;
+        impl->ctrl_icon_loc_p1 = cv::Point(anchor_x + hud_offset::CTRL_ICON_P1_X, anchor_y + hud_offset::CTRL_ICON_Y);
+        impl->ctrl_icon_loc_p2 = cv::Point(anchor_x + hud_offset::CTRL_ICON_P2_X, anchor_y + hud_offset::CTRL_ICON_Y);
+        impl->input_tracker->set_anchor_position(cv::Point(anchor_x, anchor_y));
+        impl->input_tracker->set_control_icon_offset("P1", hud_offset::CTRL_ICON_P1_X, hud_offset::CTRL_ICON_Y);
+        impl->input_tracker->set_control_icon_offset("P2", hud_offset::CTRL_ICON_P2_X, hud_offset::CTRL_ICON_Y);
+
+        auto ctrl1 = impl->input_tracker->resolve_control_type(frame, impl->config.control_type_confidence_threshold, "P1", impl->ctrl_icon_loc_p1);
+        auto ctrl2 = impl->input_tracker->resolve_control_type(frame, impl->config.control_type_confidence_threshold, "P2", impl->ctrl_icon_loc_p2);
+
+        if (!ctrl1.control_type.empty() && ctrl1.confidence > conf_p1)
+        {
+            conf_p1 = ctrl1.confidence;
+            ctrl_p1 = ctrl1.control_type;
+        }
+        if (!ctrl2.control_type.empty() && ctrl2.confidence > conf_p2)
+        {
+            conf_p2 = ctrl2.confidence;
+            ctrl_p2 = ctrl2.control_type;
+        }
+
+        return !ctrl_p1.empty() && !ctrl_p2.empty();
+    }
+
+    // Helper: Check quality gates
+    static bool check_quality_gates(ScannerImpl *impl, double upper_conf, double lower_conf, double char_conf_p1, double char_conf_p2, double ctrl_conf_p1, double ctrl_conf_p2)
+    {
+        bool ok = true;
+        if (upper_conf < impl->config.anchor_confidence_threshold)
+        {
+            cout << "[Scanner] Quality gate failed: upper_conf=" << upper_conf << " < " << impl->config.anchor_confidence_threshold << endl;
+            ok = false;
+        }
+        if (lower_conf < impl->config.anchor_confidence_threshold)
+        {
+            cout << "[Scanner] Quality gate failed: lower_conf=" << lower_conf << " < " << impl->config.anchor_confidence_threshold << endl;
+            ok = false;
+        }
+        // Character names and control types are best-effort - not required for calibration
+        if (char_conf_p1 < impl->config.char_name_confidence_threshold)
+        {
+            cout << "[Scanner] Info: char_conf_p1=" << char_conf_p1 << " below threshold, using best available" << endl;
+        }
+        if (char_conf_p2 < impl->config.char_name_confidence_threshold)
+        {
+            cout << "[Scanner] Info: char_conf_p2=" << char_conf_p2 << " below threshold, using best available" << endl;
+        }
+        if (ctrl_conf_p1 < impl->config.control_type_confidence_threshold)
+        {
+            cout << "[Scanner] Info: ctrl_conf_p1=" << ctrl_conf_p1 << " below threshold, using best available" << endl;
+        }
+        if (ctrl_conf_p2 < impl->config.control_type_confidence_threshold)
+        {
+            cout << "[Scanner] Info: ctrl_conf_p2=" << ctrl_conf_p2 << " below threshold, using best available" << endl;
+        }
+        return ok;
+    }
+
+    // Helper: Run 100-frame calibration loop
+    static bool run_calibration_loop(ScannerImpl *impl)
+    {
+        cout << "[Scanner] Starting 100-frame calibration loop..." << endl;
+
+        // Initialize input tracker before calibration (needed for control type detection)
+        if (!impl->input_tracker_initialized)
+        {
+            impl->input_tracker = make_unique<InputTracker>();
+            impl->input_tracker->set_template_pack_path(impl->template_pack_path);
+            impl->input_tracker->rows_visible = impl->config.rows_visible;
+            impl->input_tracker->input_glyph_threshold = impl->config.threshold_input_glyph;
+            impl->input_tracker->init_templates();
+            impl->input_tracker_initialized = true;
+            cout << "[Scanner] Input tracker initialized for calibration" << endl;
+        }
+
+        Mat frame = impl->first_frame.clone();
+        int stable_frame = -1;
+
+        for (int i = 0; i < 100; i++)
+        {
+            if (i > 0)
+            {
+                if (!impl->cap.read(frame) || frame.empty())
+                {
+                    break;
+                }
+                impl->current_frame++;
+            }
+
+            // Skip black frames
+            Mat gray;
+            if (frame.channels() == 3)
+                cvtColor(frame, gray, COLOR_BGR2GRAY);
+            else
+                gray = frame.clone();
+
+            double min_val, max_val;
+            minMaxLoc(gray, &min_val, &max_val);
+            if (max_val < 10.0)
+            {
+                continue;
+            }
+
+            // Detect all items in parallel
+            int top_y = 0, bottom_y = 0;
+            double upper_conf = 0.0, lower_conf = 0.0;
+            string char_p1, char_p2;
+            string ctrl_p1, ctrl_p2;
+            double char_conf_p1 = 0.0, char_conf_p2 = 0.0;
+            double ctrl_conf_p1 = 0.0, ctrl_conf_p2 = 0.0;
+
+            int timer_x = 0;
+            bool anchors_ok = detect_all_anchors(impl, frame, top_y, bottom_y, timer_x, upper_conf, lower_conf);
+            bool chars_ok = detect_char_names(impl, frame, top_y, char_p1, char_p2, char_conf_p1, char_conf_p2);
+            bool ctrls_ok = detect_control_types(impl, frame, top_y, ctrl_p1, ctrl_p2, ctrl_conf_p1, ctrl_conf_p2);
+
+            cout << "[Scanner] Cal frame " << impl->current_frame
+                 << " anchors=" << anchors_ok << " chars=" << chars_ok << " ctrls=" << ctrls_ok
+                 << " upper_conf=" << upper_conf << " lower_conf=" << lower_conf
+                 << " char_p1=" << char_p1 << "(" << char_conf_p1 << ")"
+                 << " char_p2=" << char_p2 << "(" << char_conf_p2 << ")"
+                 << " ctrl_p1=" << ctrl_p1 << "(" << ctrl_conf_p1 << ")"
+                 << " ctrl_p2=" << ctrl_p2 << "(" << ctrl_conf_p2 << ")" << endl;
+
+            if (anchors_ok)
+            {
+                if (check_quality_gates(impl, upper_conf, lower_conf, char_conf_p1, char_conf_p2, ctrl_conf_p1, ctrl_conf_p2))
+                {
+                    // All quality gates passed - stable frame found
+                    stable_frame = impl->current_frame;
+                    impl->top_y_offset = top_y;
+                    impl->bottom_y_offset = bottom_y;
+                    impl->upper_confidence = upper_conf;
+                    impl->lower_confidence = lower_conf;
+                    impl->detected_char_p1 = char_p1;
+                    impl->detected_char_p2 = char_p2;
+                    impl->pending_control_type_p1 = ctrl_p1;
+                    impl->pending_control_type_p2 = ctrl_p2;
+                    impl->character_names_detected = true;
+
+                    cout << "[Scanner] Calibration stable at frame " << stable_frame << endl;
+                    cout << "[Scanner]   top_y=" << top_y << " bottom_y=" << bottom_y << endl;
+                    cout << "[Scanner]   char_p1=" << char_p1 << " (conf=" << char_conf_p1 << ") char_p2=" << char_p2 << " (conf=" << char_conf_p2 << ")" << endl;
+                    cout << "[Scanner]   ctrl_p1=" << ctrl_p1 << " (conf=" << ctrl_conf_p1 << ") ctrl_p2=" << ctrl_p2 << " (conf=" << ctrl_conf_p2 << ")" << endl;
+                    break;
+                }
+            }
+
+            // Track best values
+            if (char_conf_p1 > impl->best_char_conf_p1)
+            {
+                impl->best_char_conf_p1 = char_conf_p1;
+                impl->pending_char_p1 = char_p1;
+            }
+            if (char_conf_p2 > impl->best_char_conf_p2)
+            {
+                impl->best_char_conf_p2 = char_conf_p2;
+                impl->pending_char_p2 = char_p2;
+            }
+            if (ctrl_conf_p1 > impl->best_ctrl_conf_p1)
+            {
+                impl->best_ctrl_conf_p1 = ctrl_conf_p1;
+                impl->pending_control_type_p1 = ctrl_p1;
+            }
+            if (ctrl_conf_p2 > impl->best_ctrl_conf_p2)
+            {
+                impl->best_ctrl_conf_p2 = ctrl_conf_p2;
+                impl->pending_control_type_p2 = ctrl_p2;
+            }
+        }
+
+        if (stable_frame < 0)
+        {
+            // Use best values if available
+            if (!impl->pending_char_p1.empty() && !impl->pending_char_p2.empty() &&
+                !impl->pending_control_type_p1.empty() && !impl->pending_control_type_p2.empty())
+            {
+                cout << "[Scanner] Calibration: using best values after 100 frames" << endl;
+                impl->detected_char_p1 = impl->pending_char_p1;
+                impl->detected_char_p2 = impl->pending_char_p2;
+                impl->character_names_detected = true;
+            }
+            else if (!impl->pending_char_p1.empty() || !impl->pending_char_p2.empty())
+            {
+                // Partial char detection - still proceed
+                cout << "[Scanner] Calibration: partial char detection after 100 frames" << endl;
+                if (!impl->pending_char_p1.empty())
+                    impl->detected_char_p1 = impl->pending_char_p1;
+                if (!impl->pending_char_p2.empty())
+                    impl->detected_char_p2 = impl->pending_char_p2;
+                impl->character_names_detected = true;
+            }
+            else
+            {
+                g_last_error = "Calibration failed: could not meet quality gates within 100 frames";
+                cout << "[Scanner] Error: " << g_last_error << endl;
+                return false;
+            }
+        }
+
+        // Set control types in input tracker
+        if (!impl->pending_control_type_p1.empty())
+        {
+            impl->input_tracker->set_control_type("P1", impl->pending_control_type_p1);
+        }
+        if (!impl->pending_control_type_p2.empty())
+        {
+            impl->input_tracker->set_control_type("P2", impl->pending_control_type_p2);
+        }
+
+        // Populate calibration result
+        impl->current_calibration_result.timer_calibration_adjustment_y = std::max(0, impl->top_y_offset - 47);
+        impl->current_calibration_result.sa_calibration_adjustment_y = std::max(0, 987 - impl->bottom_y_offset);
+        snprintf(impl->current_calibration_result.detected_char_p1, sizeof(impl->current_calibration_result.detected_char_p1), "%s", impl->detected_char_p1.c_str());
+        snprintf(impl->current_calibration_result.detected_char_p2, sizeof(impl->current_calibration_result.detected_char_p2), "%s", impl->detected_char_p2.c_str());
+        snprintf(impl->current_calibration_result.detected_control_type_p1, sizeof(impl->current_calibration_result.detected_control_type_p1), "%s", impl->pending_control_type_p1.c_str());
+        snprintf(impl->current_calibration_result.detected_control_type_p2, sizeof(impl->current_calibration_result.detected_control_type_p2), "%s", impl->pending_control_type_p2.c_str());
+        impl->current_calibration_result.timer_base_y = 47 + impl->current_calibration_result.timer_calibration_adjustment_y;
+        impl->current_calibration_result.sa_base_y = 987 - impl->current_calibration_result.sa_calibration_adjustment_y;
+        impl->current_calibration_result.calibration_done = 1;
+
+        impl->calibration_done = true;
+
+        // Load templates needed for detection
+        impl->load_char_name_templates();
+        impl->load_round_logo_templates();
+
+        // Initialize input tracker with calibrated anchor
+        if (!impl->input_tracker_initialized)
+        {
+            impl->input_tracker = make_unique<InputTracker>();
+            impl->input_tracker->set_template_pack_path(impl->template_pack_path);
+            impl->input_tracker->rows_visible = impl->config.rows_visible;
+            impl->input_tracker->input_glyph_threshold = impl->config.threshold_input_glyph;
+            impl->input_tracker->init_templates();
+            impl->input_tracker_initialized = true;
+        }
+
+        // Initialize gauge detector
+        if (!impl->gauge_detector_initialized)
+        {
+            impl->gauge_detector = make_unique<GaugeDetector>();
+            GaugeConfig gc;
+            gc.hp_hsv_min = Scalar(40, 50, 50);
+            gc.hp_hsv_max = Scalar(90, 255, 255);
+            gc.drive_hsv_min = Scalar(15, 100, 100);
+            gc.drive_hsv_max = Scalar(35, 255, 255);
+            gc.sa_hsv_min = Scalar(100, 50, 50);
+            gc.sa_hsv_max = Scalar(130, 255, 255);
+            gc.occluded_threshold = impl->config.gauge_occluded_threshold;
+            gc.min_confidence = 0.3;
+            impl->gauge_detector->set_config(gc);
+            impl->gauge_detector_initialized = true;
+        }
+
+        // Initialize drive gauge detector (mask-based, Phase 5)
+        if (!impl->drive_gauge_detector_initialized)
+        {
+            impl->drive_gauge_detector = make_unique<DriveGaugeDetector>();
+            if (impl->drive_gauge_detector->initialize(impl->template_pack_path))
+            {
+                impl->drive_gauge_detector_initialized = true;
+                cout << "[Scanner] Drive gauge detector initialized" << endl;
+            }
+            else
+            {
+                cout << "[Scanner] Drive gauge detector initialization failed" << endl;
+            }
+        }
+
+        // Initialize HP gauge detector (frame-length based, Phase 6)
+        if (!impl->hp_gauge_detector_initialized)
+        {
+            impl->hp_gauge_detector = make_unique<HpGaugeDetector>();
+            if (impl->hp_gauge_detector->initialize(impl->template_pack_path))
+            {
+                impl->hp_gauge_detector_initialized = true;
+                cout << "[Scanner] HP gauge detector initialized" << endl;
+            }
+            else
+            {
+                cout << "[Scanner] HP gauge detector initialization failed" << endl;
+            }
+        }
+
+        // Initialize frame meter detector
+        if (!impl->frame_meter_detector_initialized)
+        {
+            impl->frame_meter_detector = make_unique<FrameMeterDetector>();
+            FrameMeterConfig fmc;
+            fmc.latch_frames = impl->config.fm_latch_frames;
+            fmc.threshold = impl->config.threshold_frame_meter;
+            fmc.roi_y_start = hud_offset::FRAME_METER_Y;
+            fmc.roi_y_end = hud_offset::FRAME_METER_Y + 32;
+            impl->frame_meter_detector->set_config(fmc);
+            impl->frame_meter_detector->set_template_pack_path(impl->template_pack_path);
+            impl->frame_meter_detector->init_templates();
+            impl->frame_meter_detector_initialized = true;
+        }
+
+        cout << "[Scanner] Calibration complete: top_y=" << impl->top_y_offset
+             << " bottom_y=" << impl->bottom_y_offset
+             << " (timer_adj=" << impl->current_calibration_result.timer_calibration_adjustment_y
+             << ", sa_adj=" << impl->current_calibration_result.sa_calibration_adjustment_y << ")" << endl;
+
+        return true;
+    }
+
+    // Helper: Update round state (logo detection only)
+    static bool update_round_state_lightweight(ScannerImpl *impl, const Mat &frame)
+    {
+        if (impl->current_round_state == ScannerImpl::RoundState::MATCH_ENDED)
+        {
+            return false;
+        }
+
+        if (!impl->round_logo_templates_loaded)
+        {
+            impl->load_round_logo_templates();
+        }
+
+        if (!impl->round_initialized)
+        {
+            impl->prev_hp_p1 = 1.0;
+            impl->prev_hp_p2 = 1.0;
+            impl->round_initialized = true;
+            impl->last_reset_frame = impl->current_frame;
+            impl->current_round_state = ScannerImpl::RoundState::WAIT_FIGHT_LOGO;
+            return false;
+        }
+
+        int frames_since_reset = impl->current_frame - impl->last_reset_frame;
+        bool min_interval_passed = (frames_since_reset >= impl->config.round_timer_gap_frames);
+
+        switch (impl->current_round_state)
+        {
+        case ScannerImpl::RoundState::WAIT_FIGHT_LOGO:
+        {
+            double fight_conf = impl->detect_fight_logo(frame, 529, 370);
+            if (fight_conf > 0.60 && min_interval_passed)
+            {
+                impl->round_index++;
+                impl->last_reset_frame = impl->current_frame;
+                impl->current_round_state = ScannerImpl::RoundState::IN_BATTLE;
+                cout << "[Scanner] Fight logo detected at frame " << impl->current_frame
+                     << " (round " << impl->round_index << " started)" << endl;
+                return true; // Round started
+            }
+            break;
+        }
+
+        case ScannerImpl::RoundState::IN_BATTLE:
+        {
+            string round_end_logo = impl->detect_round_end_logo(frame);
+            if (!round_end_logo.empty() && min_interval_passed)
+            {
+                impl->current_round_state = ScannerImpl::RoundState::WAIT_NEXT_OR_END;
+                impl->last_reset_frame = impl->current_frame;
+                cout << "[Scanner] Round end logo detected: " << round_end_logo
+                     << " at frame " << impl->current_frame
+                     << " (round " << impl->round_index << " ended)" << endl;
+            }
+            break;
+        }
+
+        case ScannerImpl::RoundState::WAIT_NEXT_OR_END:
+        {
+            string round_logo = impl->detect_round_number_logo(frame);
+            if (!round_logo.empty() && min_interval_passed)
+            {
+                impl->current_round_state = ScannerImpl::RoundState::WAIT_FIGHT_LOGO;
+                cout << "[Scanner] Next round logo detected: " << round_logo
+                     << " at frame " << impl->current_frame
+                     << " -> waiting for fight (round " << impl->round_index + 1 << ")" << endl;
+            }
+            else
+            {
+                double wins_conf = impl->detect_wins_logo(frame, 720, 906);
+                if (wins_conf > 0.60 && min_interval_passed)
+                {
+                    impl->current_round_state = ScannerImpl::RoundState::MATCH_ENDED;
+                    impl->match_ended = true;
+                    cout << "[Scanner] Wins logo detected at frame " << impl->current_frame
+                         << " -> match ended" << endl;
+                }
+            }
+            break;
+        }
+
+        case ScannerImpl::RoundState::MATCH_ENDED:
+        {
+            break;
+        }
+        }
+
+        return false;
+    }
+
+    // Helper: save a single ROI image with bounds check
+    static void save_roi_image(const Mat &normalized, const string &out_dir,
+                               const string &gauge, const string &player, int frame_number,
+                               int x, int y, int w, int h)
+    {
+        Rect roi(x, y, w, h);
+        if (roi.x >= 0 && roi.y >= 0 &&
+            roi.x + roi.width <= normalized.cols &&
+            roi.y + roi.height <= normalized.rows)
+        {
+            string path = out_dir + "\\" + gauge + "_" + player + "_f" + to_string(frame_number) + ".png";
+            imwrite(path, normalized(roi));
+        }
+    }
+
+    // Helper: Full analysis for battle frames
+    static void analyze_battle_frame(ScannerImpl *impl, const Mat &frame, FrameTelemetryNew *tel, InputEventNew *inp, MoveEventNew *mov)
+    {
+        // Normalize
+        NormalizationResult norm_result = impl->normalizer->normalize(frame);
+        if (!norm_result.success)
+        {
+            return;
+        }
+
+        if (norm_result.normalized_frame.empty())
+        {
+            return;
+        }
+
+        // Debug: Save gauge ROI images using actual detection values (same as detectors use)
+        // Every 60 frames only (to avoid saving every frame)
+        if (impl->debug_save_roi && impl->current_frame % 60 == 0)
+        {
+            const char *temp_env = getenv("TEMP");
+            string temp_dir = temp_env ? temp_env : "C:\\Temp";
+            string out_dir = temp_dir + "\\st6-trainer";
+            namespace fs = std::filesystem;
+            fs::create_directories(out_dir);
+
+            int top_y = impl->top_y_offset;
+            int bottom_y = impl->bottom_y_offset;
+            int frame_number = impl->current_frame;
+
+            int hp_y = hud_offset::TIMER_TOP_Y + top_y + hud_offset::HP_GAUGE_Y;
+            int p1_x = hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P1;
+            int p2_x = hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P2;
+            if (impl->hp_gauge_detector_initialized && impl->hp_gauge_detector)
+            {
+                cv::Size p1_hp_size = impl->hp_gauge_detector->get_p1_gauge_size();
+                cv::Size p2_hp_size = impl->hp_gauge_detector->get_p2_gauge_size();
+                save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p1", frame_number,
+                               p1_x, hp_y, p1_hp_size.width, p1_hp_size.height);
+                save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p2", frame_number,
+                               p2_x, hp_y, p2_hp_size.width, p2_hp_size.height);
+            }
+
+            // Drive gauge ROI (same as DriveGaugeDetector::detect)
+            int drive_y = hud_offset::TIMER_TOP_Y + top_y + hud_offset::DRIVE_GAUGE_Y;
+            int p1_drive_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P1;
+            int p2_drive_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2;
+            int drive_w = impl->drive_gauge_detector ? impl->drive_gauge_detector->get_gauge_width() : 337;
+            int drive_h = impl->drive_gauge_detector ? impl->drive_gauge_detector->get_gauge_height() : 22;
+            save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p1", frame_number, p1_drive_x, drive_y, drive_w, drive_h);
+            save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p2", frame_number, p2_drive_x, drive_y, drive_w, drive_h);
+
+            // SA gauge ROI (same coordinates and size as GaugeDetector::detect)
+            int sa_y = bottom_y;
+            save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p1", frame_number,
+                           SA_GAUGE_P1_X, sa_y, SA_GAUGE_WIDTH, SA_GAUGE_HEIGHT);
+            save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p2", frame_number,
+                           SA_GAUGE_P2_X, sa_y, SA_GAUGE_WIDTH, SA_GAUGE_HEIGHT);
+
+            cout << "[Debug] Saved gauge ROI images to " << out_dir << " for frame " << frame_number
+                 << " (top_y=" << top_y << ", bottom_y=" << bottom_y << ")" << endl;
+        }
+
+        // Fill telemetry
+        memset(tel, 0, sizeof(FrameTelemetryNew));
+        tel->frame_number = impl->current_frame;
+        tel->round_index = impl->round_index;
+
+        double hp_p1 = 1.0, hp_p2 = 1.0;
+        if (impl->gauge_detector && impl->gauge_detector_initialized)
+        {
+            cv::Size hp_p1_size;
+            cv::Size hp_p2_size;
+            if (impl->hp_gauge_detector_initialized && impl->hp_gauge_detector)
+            {
+                hp_p1_size = impl->hp_gauge_detector->get_p1_gauge_size();
+                hp_p2_size = impl->hp_gauge_detector->get_p2_gauge_size();
+            }
+            FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame,
+                                                              impl->top_y_offset,
+                                                              impl->bottom_y_offset,
+                                                              hp_p1_size,
+                                                              hp_p2_size);
+
+            tel->drive_p1 = gauges.drive_p1.value * 6.0;
+            tel->sa_p1 = static_cast<int>(std::round(gauges.sa_p1.value * 3.0));
+            if (tel->sa_p1 < 0)
+                tel->sa_p1 = 0;
+            if (tel->sa_p1 > 3)
+                tel->sa_p1 = 3;
+            tel->burnout_p1 = gauges.in_burnout_p1 ? 1 : 0;
+
+            tel->drive_p2 = gauges.drive_p2.value * 6.0;
+            tel->sa_p2 = static_cast<int>(std::round(gauges.sa_p2.value * 3.0));
+            if (tel->sa_p2 < 0)
+                tel->sa_p2 = 0;
+            if (tel->sa_p2 > 3)
+                tel->sa_p2 = 3;
+            tel->burnout_p2 = gauges.in_burnout_p2 ? 1 : 0;
+        }
+        else
+        {
+            tel->drive_p1 = 6.0;
+            tel->sa_p1 = 3;
+            tel->burnout_p1 = 0;
+            tel->drive_p2 = 6.0;
+            tel->sa_p2 = 3;
+            tel->burnout_p2 = 0;
+        }
+
+        // HP gauge detector (frame-length based, Phase 6) - overrides HSV-based values
+        if (impl->hp_gauge_detector_initialized && impl->hp_gauge_detector)
+        {
+            HpGaugeReading p1_hp, p2_hp;
+            impl->hp_gauge_detector->detect(norm_result.normalized_frame,
+                                            impl->top_y_offset,
+                                            p1_hp, p2_hp);
+            hp_p1 = p1_hp.value;
+            hp_p2 = p2_hp.value;
+        }
+
+        // Drive gauge detector (mask-based, Phase 5) - overrides HSV-based values
+        if (impl->drive_gauge_detector_initialized && impl->drive_gauge_detector)
+        {
+            DriveGaugeReading p1_drive, p2_drive;
+            impl->drive_gauge_detector->detect(norm_result.normalized_frame,
+                                               impl->top_y_offset,
+                                               p1_drive, p2_drive);
+            tel->drive_p1 = p1_drive.total_value;
+            tel->drive_p2 = p2_drive.total_value;
+        }
+
+        tel->hp_p1 = hp_p1;
+        tel->hp_p2 = hp_p2;
+
+        // Input detection
+        memset(inp, 0, sizeof(InputEventNew));
+        inp->frame_number = impl->current_frame;
+        inp->player = 1; // Default to P1
+        inp->direction = 0;
+        inp->direction_held_frames = 0;
+        inp->buttons_pressed = 0;
+        inp->input_quality = 0.0f;
+        inp->is_modern = 0;
+
+        if (impl->input_tracker_initialized && impl->input_tracker)
+        {
+            InputSegment seg;
+            bool got_segment = false;
+
+            // P1
+            for (int row = 0; row < impl->config.rows_visible && !got_segment; row++)
+            {
+                InputRow row_p1 = impl->input_tracker->read_input_row(frame, row, "P1");
+                if (row_p1.valid && impl->input_tracker->build_segment(row_p1, seg))
+                {
+                    inp->player = 1;
+                    inp->frame_number = seg.frame_start;
+                    inp->direction = 0; // Would need to parse from seg.directions
+                    inp->direction_held_frames = seg.hold_frames;
+                    inp->buttons_pressed = 0; // Would need to parse from seg.buttons
+                    inp->input_quality = 1.0f;
+                    inp->is_modern = (impl->pending_control_type_p1 == "modern") ? 1 : 0;
+                    got_segment = true;
+                }
+            }
+
+            // P2
+            if (!got_segment)
+            {
+                for (int row = 0; row < impl->config.rows_visible && !got_segment; row++)
+                {
+                    InputRow row_p2 = impl->input_tracker->read_input_row(frame, row, "P2");
+                    if (row_p2.valid && impl->input_tracker->build_segment(row_p2, seg))
+                    {
+                        inp->player = 2;
+                        inp->frame_number = seg.frame_start;
+                        inp->direction = 0;
+                        inp->direction_held_frames = seg.hold_frames;
+                        inp->buttons_pressed = 0;
+                        inp->input_quality = 1.0f;
+                        inp->is_modern = (impl->pending_control_type_p2 == "modern") ? 1 : 0;
+                        got_segment = true;
                     }
+                }
+            }
+        }
 
-                    // Seek to fight frame
-                    impl->cap.set(CAP_PROP_POS_FRAMES, round_start_frame);
-                    if (!impl->cap.read(frame) || frame.empty()) {
-                        g_last_error = "Failed to read round start frame";
-                        return false;
-                    }
+        // Frame meter detection
+        memset(mov, 0, sizeof(MoveEventNew));
+        mov->frame_number = impl->current_frame;
+        mov->player = 1;
+        mov->startup_frames = 0;
+        mov->active_frames = 0;
+        mov->recovery_frames = 0;
+        mov->advantage_on_block = 0;
+        mov->advantage_on_hit = 0;
+        mov->move_type = 0;
+        mov->confidence = 0.0f;
 
-                    impl->first_frame = frame.clone();
-                    impl->has_first_frame = true;
-                    impl->current_frame = round_start_frame;
+        if (impl->frame_meter_detector_initialized && impl->frame_meter_detector)
+        {
+            FrameMeterReading fm = impl->frame_meter_detector->detect(norm_result.normalized_frame, impl->current_frame);
+            if (fm.detected)
+            {
+                mov->startup_frames = fm.startup_frames;
+                mov->active_frames = fm.active_frames;
+                mov->recovery_frames = fm.recovery_frames;
+                mov->advantage_on_block = fm.advantage;
+                mov->advantage_on_hit = fm.advantage;
+                mov->move_type = 1; // Special
+                mov->confidence = fm.confidence;
+                tel->frame_meter_detected = 1;
+            }
+        }
+    }
 
-                    // Initialize round state
-                    impl->round_index = 1;
-                    impl->last_reset_frame = round_start_frame;
-                    impl->current_round_state = ScannerImpl::RoundState::WAIT_FIGHT_LOGO;
-                    impl->round_initialized = true;
-                    cout << "[Scanner] Round state initialized: WAIT_FIGHT_LOGO at frame " << round_start_frame
-                         << " (round_index=" << impl->round_index << ")" << endl;
+    // Helper: Compute round result
+    static void compute_round_result(ScannerImpl *impl, const string &end_reason_logo)
+    {
+        memset(&impl->current_round_result, 0, sizeof(RoundResult));
+        impl->current_round_result.round_index = impl->round_index;
+        impl->current_round_result.final_hp_p1 = impl->prev_hp_p1;
+        impl->current_round_result.final_hp_p2 = impl->prev_hp_p2;
+        impl->current_round_result.round_start_frame = impl->last_reset_frame;
+        impl->current_round_result.round_end_frame = impl->current_frame;
+        impl->current_round_result.round_duration_frames = impl->current_frame - impl->last_reset_frame;
 
-                    return true;
+        if (end_reason_logo == "ko")
+        {
+            impl->current_round_result.end_reason = 0; // KO
+            // Winner is the one with HP > 0
+            if (impl->prev_hp_p1 > impl->prev_hp_p2)
+            {
+                impl->current_round_result.winner = 1;
+            }
+            else
+            {
+                impl->current_round_result.winner = 2;
+            }
+        }
+        else if (end_reason_logo == "time_over")
+        {
+            impl->current_round_result.end_reason = 1; // Time Over
+            if (impl->prev_hp_p1 > impl->prev_hp_p2)
+            {
+                impl->current_round_result.winner = 1;
+            }
+            else if (impl->prev_hp_p2 > impl->prev_hp_p1)
+            {
+                impl->current_round_result.winner = 2;
+            }
+            else
+            {
+                impl->current_round_result.winner = 0; // Draw
+            }
+        }
+    }
+
+    // Helper: Compute match result
+    static void compute_match_result(ScannerImpl *impl)
+    {
+        memset(&impl->current_match_result, 0, sizeof(MatchResult));
+        // Determine match format from total rounds
+        impl->current_match_result.match_format = 3; // Default BO3
+        impl->current_match_result.total_rounds = impl->round_index;
+
+        // Count wins from round results (simplified)
+        int p1_wins = 0, p2_wins = 0;
+        // This would need to track round results - simplified for now
+        impl->current_match_result.p1_wins = p1_wins;
+        impl->current_match_result.p2_wins = p2_wins;
+        impl->current_match_result.match_winner = (p1_wins > p2_wins) ? 1 : 2;
+    }
+
+    // ===== New API Functions =====
+
+    SCANNER_API ScannerHandle scanner_open(const char *video_path, const ScanConfig *config)
+    {
+        try
+        {
+            if (!video_path)
+            {
+                g_last_error = "video_path is null";
+                return nullptr;
+            }
+
+            auto *impl = new ScannerImpl();
+
+            // Parse config JSON if provided
+            if (config && config->config_json)
+            {
+                impl->parse_config_json(config->config_json);
+            }
+
+            // Copy max_frames from config
+            if (config)
+            {
+                impl->config.max_frames = config->max_frames;
+            }
+
+            if (!impl->open_video(video_path, config))
+            {
+                g_last_error = impl->last_error;
+                delete impl;
+                return nullptr;
+            }
+
+            // Find fight.png and seek to it
+            if (!find_fight_frame(impl))
+            {
+                g_last_error = impl->last_error;
+                delete impl;
+                return nullptr;
+            }
+
+            return impl;
+        }
+        catch (const std::exception &e)
+        {
+            g_last_error = std::string("Exception in scanner_open: ") + e.what();
+            return nullptr;
+        }
+        catch (...)
+        {
+            g_last_error = "Unknown exception in scanner_open";
+            return nullptr;
+        }
+    }
+
+    SCANNER_API int scanner_get_total_frames(ScannerHandle h)
+    {
+        if (!h)
+        {
+            g_last_error = "Invalid handle";
+            return -1;
+        }
+        auto *impl = static_cast<ScannerImpl *>(h);
+        return impl->total_frames;
+    }
+
+    SCANNER_API void scanner_close(ScannerHandle h)
+    {
+        if (h)
+        {
+            auto *impl = static_cast<ScannerImpl *>(h);
+            delete impl;
+        }
+    }
+
+    // Helper: common setup for ROI debug functions
+    SCANNER_API int scanner_scan(ScannerHandle h, const ScanHandlers *handlers)
+    {
+        try
+        {
+            if (!h || !handlers)
+            {
+                g_last_error = "Invalid handle or handlers";
+                return -1;
+            }
+
+            auto *impl = static_cast<ScannerImpl *>(h);
+            impl->scan_handlers = const_cast<ScanHandlers *>(handlers);
+            impl->scan_ctx = handlers->ctx;
+
+            Mat frame;
+            FrameTelemetryNew tel;
+            InputEventNew inp;
+            MoveEventNew mov;
+
+            // Main loop: finite guarantee via total_frames
+            // Start from current position (already seeked to fight frame by scanner_open)
+            int start_frame = impl->current_frame;
+            int max_frame = impl->total_frames;
+            if (impl->config.max_frames > 0)
+            {
+                max_frame = std::min(start_frame + impl->config.max_frames, impl->total_frames);
+            }
+            cout << "[Scanner] scanner_scan starting from frame " << start_frame << " to " << max_frame << " of " << impl->total_frames << endl;
+            for (int frame_idx = start_frame; frame_idx < max_frame; frame_idx++)
+            {
+                if (!impl->cap.read(frame) || frame.empty())
+                {
+                    cout << "[Scanner] End of video at frame " << frame_idx << endl;
+                    break;
                 }
 
-                // Helper: Detect all anchors in a frame
-                static bool detect_all_anchors(ScannerImpl* impl, const Mat& frame, int& top_y, int& bottom_y, double& upper_conf, double& lower_conf) {
-                    if (!impl->calibration) {
-                        impl->calibration = make_unique<Calibration>(impl->template_pack_path, impl->config.calib_config);
-                    }
+                impl->current_frame = frame_idx;
 
-                    if (!impl->calibration->load_templates()) {
-                        g_last_error = "Failed to load calibration anchor templates";
-                        cout << "[Scanner] Error: " << g_last_error << endl;
-                        return false;
-                    }
+                // Skip black frames
+                Mat gray;
+                if (frame.channels() == 3)
+                    cvtColor(frame, gray, COLOR_BGR2GRAY);
+                else
+                    gray = frame.clone();
 
-                    CalibrationAnchorResult upper_result = impl->calibration->calibrate_upper(frame);
-                    if (!upper_result.upper_success) {
-                        g_last_error = "E_CALIB_UPPER_FAILED: " + upper_result.error_message;
-                        cout << "[Scanner] Error: " << g_last_error << endl;
-                        return false;
-                    }
-
-                    CalibrationAnchorResult lower_result = impl->calibration->calibrate_lower(frame);
-                    if (!lower_result.lower_success) {
-                        g_last_error = "E_CALIB_LOWER_FAILED: " + lower_result.error_message;
-                        cout << "[Scanner] Error: " << g_last_error << endl;
-                        return false;
-                    }
-
-                    top_y = upper_result.top_y_offset_px;
-                    bottom_y = lower_result.bottom_y_offset_px;
-                    upper_conf = upper_result.upper_confidence;
-                    lower_conf = lower_result.lower_confidence;
-
-                    return true;
+                double min_val, max_val;
+                minMaxLoc(gray, &min_val, &max_val);
+                if (max_val < 10.0)
+                {
+                    continue;
                 }
 
-                // Helper: Detect character names
-                static bool detect_char_names(ScannerImpl* impl, const Mat& frame, int top_y, string& char_p1, string& char_p2, double& conf_p1, double& conf_p2) {
-                    impl->load_char_name_templates();
-                    if (impl->char_templates.empty()) {
-                        return false;
-                    }
-
-                    // P1: left side
-                    int anchor_x = hud_offset::TIMER_TOP_X;
-                    int anchor_y = top_y;
-                    int char_p1_x_start = std::max(0, anchor_x + hud_offset::CHAR_NAME_P1_X);
-                    int char_p1_x_end = std::min(frame.cols, char_p1_x_start + 192);
-                    int char_p1_y_start = std::max(0, anchor_y + hud_offset::CHAR_NAME_Y);
-                    int char_p1_y_end = std::min(frame.rows, char_p1_y_start + 20);
-
-                    // P2: right side (right-aligned)
-                    int char_p2_y_start = char_p1_y_start;
-                    int char_p2_y_end = char_p1_y_end;
-
-                    string best_p2_name;
-                    double best_p2_conf = 0.0;
-
-                    for (const auto& ctmpl : impl->char_templates) {
-                        // P1
-                        Mat roi_p1 = frame.rowRange(char_p1_y_start, char_p1_y_end).colRange(char_p1_x_start, char_p1_x_end);
-                        if (!roi_p1.empty()) {
-                            Mat gray_roi_p1;
-                            if (roi_p1.channels() == 3)
-                                cvtColor(roi_p1, gray_roi_p1, COLOR_BGR2GRAY);
-                            else
-                                gray_roi_p1 = roi_p1.clone();
-
-                            Mat gray_tmpl;
-                            if (ctmpl.template_img.channels() == 3)
-                                cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
-                            else
-                                gray_tmpl = ctmpl.template_img.clone();
-
-                            double scale = static_cast<double>(gray_roi_p1.rows) / static_cast<double>(gray_tmpl.rows);
-                            Mat resized_tmpl;
-                            resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
-
-                            if (resized_tmpl.cols <= gray_roi_p1.cols && resized_tmpl.rows <= gray_roi_p1.rows) {
-                                Mat result;
-                                matchTemplate(gray_roi_p1, resized_tmpl, result, TM_CCOEFF_NORMED);
-                                double min_val, max_val;
-                                Point min_loc, max_loc;
-                                minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
-
-                                if (max_val > conf_p1 && max_val > impl->config.char_name_confidence_threshold) {
-                                    conf_p1 = max_val;
-                                    char_p1 = ctmpl.name;
-                                }
+                // State machine
+                switch (impl->current_round_state)
+                {
+                case ScannerImpl::RoundState::WAIT_FIGHT_LOGO:
+                {
+                    // Run calibration on first round
+                    if (impl->round_index == 1 && !impl->calibration_done)
+                    {
+                        if (!run_calibration_loop(impl))
+                        {
+                            if (impl->scan_handlers && impl->scan_handlers->on_error)
+                            {
+                                impl->scan_handlers->on_error(g_last_error.c_str(), impl->scan_ctx);
                             }
+                            return -1;
                         }
-
-                        // P2: right-aligned (anchor_x + CHAR_NAME_P2_RIGHT を右端基準にする)
-                        // 右端揃えなので、P1と同じ固定幅192pxで右端からROIを取る
-                        int p2_x_end = anchor_x + hud_offset::CHAR_NAME_P2_RIGHT;
-                        int p2_x_start = std::max(0, p2_x_end - 192);
-
-                        Mat roi_p2 = frame.rowRange(char_p2_y_start, char_p2_y_end).colRange(p2_x_start, p2_x_end);
-                        if (!roi_p2.empty()) {
-                            Mat gray_roi_p2;
-                            if (roi_p2.channels() == 3)
-                                cvtColor(roi_p2, gray_roi_p2, COLOR_BGR2GRAY);
-                            else
-                                gray_roi_p2 = roi_p2.clone();
-
-                            Mat gray_tmpl;
-                            if (ctmpl.template_img.channels() == 3)
-                                cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
-                            else
-                                gray_tmpl = ctmpl.template_img.clone();
-
-                            double scale = static_cast<double>(gray_roi_p2.rows) / static_cast<double>(gray_tmpl.rows);
-                            Mat resized_tmpl;
-                            resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
-
-                            if (resized_tmpl.cols <= gray_roi_p2.cols && resized_tmpl.rows <= gray_roi_p2.rows) {
-                                Mat result;
-                                matchTemplate(gray_roi_p2, resized_tmpl, result, TM_CCOEFF_NORMED);
-                                double min_val, max_val;
-                                Point min_loc, max_loc;
-                                minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
-
-                                if (max_val > best_p2_conf && max_val > impl->config.char_name_confidence_threshold) {
-                                    best_p2_conf = max_val;
-                                    best_p2_name = ctmpl.name;
-                                }
-                            }
-                        }
-                    }
-
-                    if (!best_p2_name.empty()) {
-                        char_p2 = best_p2_name;
-                        conf_p2 = best_p2_conf;
-                    }
-
-                    return !char_p1.empty() && !char_p2.empty();
-                }
-
-                // Helper: Detect control types
-                static bool detect_control_types(ScannerImpl* impl, const Mat& frame, int top_y, string& ctrl_p1, string& ctrl_p2, double& conf_p1, double& conf_p2) {
-                    if (!impl->input_tracker_initialized || !impl->input_tracker) {
-                        return false;
-                    }
-
-                    // Ensure control icon locations are set
-                    int anchor_x = hud_offset::TIMER_TOP_X;
-                    int anchor_y = top_y;
-                    impl->ctrl_icon_loc_p1 = cv::Point(anchor_x + hud_offset::CTRL_ICON_P1_X, anchor_y + hud_offset::CTRL_ICON_Y);
-                    impl->ctrl_icon_loc_p2 = cv::Point(anchor_x + hud_offset::CTRL_ICON_P2_X, anchor_y + hud_offset::CTRL_ICON_Y);
-                    impl->input_tracker->set_anchor_position(cv::Point(anchor_x, anchor_y));
-                    impl->input_tracker->set_control_icon_offset("P1", hud_offset::CTRL_ICON_P1_X, hud_offset::CTRL_ICON_Y);
-                    impl->input_tracker->set_control_icon_offset("P2", hud_offset::CTRL_ICON_P2_X, hud_offset::CTRL_ICON_Y);
-
-                    auto ctrl1 = impl->input_tracker->resolve_control_type(frame, impl->config.control_type_confidence_threshold, "P1", impl->ctrl_icon_loc_p1);
-                    auto ctrl2 = impl->input_tracker->resolve_control_type(frame, impl->config.control_type_confidence_threshold, "P2", impl->ctrl_icon_loc_p2);
-
-                    if (!ctrl1.control_type.empty() && ctrl1.confidence > conf_p1) {
-                        conf_p1 = ctrl1.confidence;
-                        ctrl_p1 = ctrl1.control_type;
-                    }
-                    if (!ctrl2.control_type.empty() && ctrl2.confidence > conf_p2) {
-                        conf_p2 = ctrl2.confidence;
-                        ctrl_p2 = ctrl2.control_type;
-                    }
-
-                    return !ctrl_p1.empty() && !ctrl_p2.empty();
-                }
-
-                // Helper: Check quality gates
-                static bool check_quality_gates(ScannerImpl* impl, double upper_conf, double lower_conf, double char_conf_p1, double char_conf_p2, double ctrl_conf_p1, double ctrl_conf_p2) {
-                    bool ok = true;
-                    if (upper_conf < impl->config.anchor_confidence_threshold) {
-                        cout << "[Scanner] Quality gate failed: upper_conf=" << upper_conf << " < " << impl->config.anchor_confidence_threshold << endl;
-                        ok = false;
-                    }
-                    if (lower_conf < impl->config.anchor_confidence_threshold) {
-                        cout << "[Scanner] Quality gate failed: lower_conf=" << lower_conf << " < " << impl->config.anchor_confidence_threshold << endl;
-                        ok = false;
-                    }
-                    // Character names and control types are best-effort - not required for calibration
-                    if (char_conf_p1 < impl->config.char_name_confidence_threshold) {
-                        cout << "[Scanner] Info: char_conf_p1=" << char_conf_p1 << " below threshold, using best available" << endl;
-                    }
-                    if (char_conf_p2 < impl->config.char_name_confidence_threshold) {
-                        cout << "[Scanner] Info: char_conf_p2=" << char_conf_p2 << " below threshold, using best available" << endl;
-                    }
-                    if (ctrl_conf_p1 < impl->config.control_type_confidence_threshold) {
-                        cout << "[Scanner] Info: ctrl_conf_p1=" << ctrl_conf_p1 << " below threshold, using best available" << endl;
-                    }
-                    if (ctrl_conf_p2 < impl->config.control_type_confidence_threshold) {
-                        cout << "[Scanner] Info: ctrl_conf_p2=" << ctrl_conf_p2 << " below threshold, using best available" << endl;
-                    }
-                    return ok;
-                }
-
-                // Helper: Run 100-frame calibration loop
-                static bool run_calibration_loop(ScannerImpl* impl) {
-                    cout << "[Scanner] Starting 100-frame calibration loop..." << endl;
-
-                    // Initialize input tracker before calibration (needed for control type detection)
-                    if (!impl->input_tracker_initialized) {
-                        impl->input_tracker = make_unique<InputTracker>();
-                        impl->input_tracker->set_template_pack_path(impl->template_pack_path);
-                        impl->input_tracker->rows_visible = impl->config.rows_visible;
-                        impl->input_tracker->input_glyph_threshold = impl->config.threshold_input_glyph;
-                        impl->input_tracker->init_templates();
-                        impl->input_tracker_initialized = true;
-                        cout << "[Scanner] Input tracker initialized for calibration" << endl;
-                    }
-
-                    Mat frame = impl->first_frame.clone();
-                    int stable_frame = -1;
-
-                    for (int i = 0; i < 100; i++) {
-                        if (i > 0) {
-                            if (!impl->cap.read(frame) || frame.empty()) {
-                                break;
-                            }
-                            impl->current_frame++;
-                        }
-
-                        // Skip black frames
-                        Mat gray;
-                        if (frame.channels() == 3)
-                            cvtColor(frame, gray, COLOR_BGR2GRAY);
-                        else
-                            gray = frame.clone();
-
-                        double min_val, max_val;
-                        minMaxLoc(gray, &min_val, &max_val);
-                        if (max_val < 10.0) {
-                            continue;
-                        }
-
-                        // Detect all items in parallel
-                        int top_y = 0, bottom_y = 0;
-                        double upper_conf = 0.0, lower_conf = 0.0;
-                        string char_p1, char_p2;
-                        string ctrl_p1, ctrl_p2;
-                        double char_conf_p1 = 0.0, char_conf_p2 = 0.0;
-                        double ctrl_conf_p1 = 0.0, ctrl_conf_p2 = 0.0;
-
-                        bool anchors_ok = detect_all_anchors(impl, frame, top_y, bottom_y, upper_conf, lower_conf);
-                        bool chars_ok = detect_char_names(impl, frame, top_y, char_p1, char_p2, char_conf_p1, char_conf_p2);
-                        bool ctrls_ok = detect_control_types(impl, frame, top_y, ctrl_p1, ctrl_p2, ctrl_conf_p1, ctrl_conf_p2);
-
-                        cout << "[Scanner] Cal frame " << impl->current_frame
-                             << " anchors=" << anchors_ok << " chars=" << chars_ok << " ctrls=" << ctrls_ok
-                             << " upper_conf=" << upper_conf << " lower_conf=" << lower_conf
-                             << " char_p1=" << char_p1 << "(" << char_conf_p1 << ")"
-                             << " char_p2=" << char_p2 << "(" << char_conf_p2 << ")"
-                             << " ctrl_p1=" << ctrl_p1 << "(" << ctrl_conf_p1 << ")"
-                             << " ctrl_p2=" << ctrl_p2 << "(" << ctrl_conf_p2 << ")" << endl;
-
-                        if (anchors_ok) {
-                            if (check_quality_gates(impl, upper_conf, lower_conf, char_conf_p1, char_conf_p2, ctrl_conf_p1, ctrl_conf_p2)) {
-                                // All quality gates passed - stable frame found
-                                stable_frame = impl->current_frame;
-                                impl->top_y_offset_px = top_y;
-                                impl->bottom_y_offset_px = bottom_y;
-                                impl->upper_confidence = upper_conf;
-                                impl->lower_confidence = lower_conf;
-                                impl->detected_char_p1 = char_p1;
-                                impl->detected_char_p2 = char_p2;
-                                impl->pending_control_type_p1 = ctrl_p1;
-                                impl->pending_control_type_p2 = ctrl_p2;
-                                impl->character_names_detected = true;
-
-                                cout << "[Scanner] Calibration stable at frame " << stable_frame << endl;
-                                cout << "[Scanner]   top_y=" << top_y << " bottom_y=" << bottom_y << endl;
-                                cout << "[Scanner]   char_p1=" << char_p1 << " (conf=" << char_conf_p1 << ") char_p2=" << char_p2 << " (conf=" << char_conf_p2 << ")" << endl;
-                                cout << "[Scanner]   ctrl_p1=" << ctrl_p1 << " (conf=" << ctrl_conf_p1 << ") ctrl_p2=" << ctrl_p2 << " (conf=" << ctrl_conf_p2 << ")" << endl;
-                                break;
-                            }
-                        }
-
-                        // Track best values
-                        if (char_conf_p1 > impl->best_char_conf_p1) {
-                            impl->best_char_conf_p1 = char_conf_p1;
-                            impl->pending_char_p1 = char_p1;
-                        }
-                        if (char_conf_p2 > impl->best_char_conf_p2) {
-                            impl->best_char_conf_p2 = char_conf_p2;
-                            impl->pending_char_p2 = char_p2;
-                        }
-                        if (ctrl_conf_p1 > impl->best_ctrl_conf_p1) {
-                            impl->best_ctrl_conf_p1 = ctrl_conf_p1;
-                            impl->pending_control_type_p1 = ctrl_p1;
-                        }
-                        if (ctrl_conf_p2 > impl->best_ctrl_conf_p2) {
-                            impl->best_ctrl_conf_p2 = ctrl_conf_p2;
-                            impl->pending_control_type_p2 = ctrl_p2;
-                        }
-                    }
-
-                    if (stable_frame < 0) {
-                        // Use best values if available
-                        if (!impl->pending_char_p1.empty() && !impl->pending_char_p2.empty() &&
-                            !impl->pending_control_type_p1.empty() && !impl->pending_control_type_p2.empty()) {
-                            cout << "[Scanner] Calibration: using best values after 100 frames" << endl;
-                            impl->detected_char_p1 = impl->pending_char_p1;
-                            impl->detected_char_p2 = impl->pending_char_p2;
-                            impl->character_names_detected = true;
-                        } else if (!impl->pending_char_p1.empty() || !impl->pending_char_p2.empty()) {
-                            // Partial char detection - still proceed
-                            cout << "[Scanner] Calibration: partial char detection after 100 frames" << endl;
-                            if (!impl->pending_char_p1.empty()) impl->detected_char_p1 = impl->pending_char_p1;
-                            if (!impl->pending_char_p2.empty()) impl->detected_char_p2 = impl->pending_char_p2;
-                            impl->character_names_detected = true;
-                        } else {
-                            g_last_error = "Calibration failed: could not meet quality gates within 100 frames";
-                            cout << "[Scanner] Error: " << g_last_error << endl;
-                            return false;
-                        }
-                    }
-
-                    // Set control types in input tracker
-                    if (!impl->pending_control_type_p1.empty()) {
-                        impl->input_tracker->set_control_type("P1", impl->pending_control_type_p1);
-                    }
-                    if (!impl->pending_control_type_p2.empty()) {
-                        impl->input_tracker->set_control_type("P2", impl->pending_control_type_p2);
-                    }
-
-                    // Populate calibration result
-                    impl->current_calibration_result.timer_calibration_adjustment_y = std::max(0, impl->top_y_offset_px - 47);
-                    impl->current_calibration_result.sa_calibration_adjustment_y = std::max(0, 987 - impl->bottom_y_offset_px);
-                    snprintf(impl->current_calibration_result.detected_char_p1, sizeof(impl->current_calibration_result.detected_char_p1), "%s", impl->detected_char_p1.c_str());
-                    snprintf(impl->current_calibration_result.detected_char_p2, sizeof(impl->current_calibration_result.detected_char_p2), "%s", impl->detected_char_p2.c_str());
-                    snprintf(impl->current_calibration_result.detected_control_type_p1, sizeof(impl->current_calibration_result.detected_control_type_p1), "%s", impl->pending_control_type_p1.c_str());
-                    snprintf(impl->current_calibration_result.detected_control_type_p2, sizeof(impl->current_calibration_result.detected_control_type_p2), "%s", impl->pending_control_type_p2.c_str());
-                    impl->current_calibration_result.timer_base_y = 47 + impl->current_calibration_result.timer_calibration_adjustment_y;
-                    impl->current_calibration_result.sa_base_y = 987 - impl->current_calibration_result.sa_calibration_adjustment_y;
-                    impl->current_calibration_result.calibration_done = 1;
-
-                    impl->calibration_done = true;
-
-                    // Load templates needed for detection
-                    impl->load_char_name_templates();
-                    impl->load_round_logo_templates();
-
-                    // Initialize input tracker with calibrated anchor
-                    if (!impl->input_tracker_initialized) {
-                        impl->input_tracker = make_unique<InputTracker>();
-                        impl->input_tracker->set_template_pack_path(impl->template_pack_path);
-                        impl->input_tracker->rows_visible = impl->config.rows_visible;
-                        impl->input_tracker->input_glyph_threshold = impl->config.threshold_input_glyph;
-                        impl->input_tracker->init_templates();
-                        impl->input_tracker_initialized = true;
-                    }
-
-                    // Initialize gauge detector
-                    if (!impl->gauge_detector_initialized) {
-                        impl->gauge_detector = make_unique<GaugeDetector>();
-                        GaugeConfig gc;
-                        gc.hp_hsv_min = Scalar(40, 50, 50);
-                        gc.hp_hsv_max = Scalar(90, 255, 255);
-                        gc.drive_hsv_min = Scalar(15, 100, 100);
-                        gc.drive_hsv_max = Scalar(35, 255, 255);
-                        gc.sa_hsv_min = Scalar(100, 50, 50);
-                        gc.sa_hsv_max = Scalar(130, 255, 255);
-                        gc.occluded_threshold = impl->config.gauge_occluded_threshold;
-                        gc.min_confidence = 0.3;
-                        impl->gauge_detector->set_config(gc);
-                        impl->gauge_detector_initialized = true;
-                    }
-
-                    // Initialize drive gauge detector (mask-based, Phase 5)
-                    if (!impl->drive_gauge_detector_initialized) {
-                        impl->drive_gauge_detector = make_unique<DriveGaugeDetector>();
-                        if (impl->drive_gauge_detector->initialize(impl->template_pack_path)) {
-                            impl->drive_gauge_detector_initialized = true;
-                            cout << "[Scanner] Drive gauge detector initialized" << endl;
-                        } else {
-                            cout << "[Scanner] Drive gauge detector initialization failed" << endl;
-                        }
-                    }
-
-                    // Initialize HP gauge detector (frame-length based, Phase 6)
-                    if (!impl->hp_gauge_detector_initialized) {
-                        impl->hp_gauge_detector = make_unique<HpGaugeDetector>();
-                        if (impl->hp_gauge_detector->initialize(impl->template_pack_path)) {
-                            impl->hp_gauge_detector_initialized = true;
-                            cout << "[Scanner] HP gauge detector initialized" << endl;
-                        } else {
-                            cout << "[Scanner] HP gauge detector initialization failed" << endl;
-                        }
-                    }
-
-                    // Initialize frame meter detector
-                    if (!impl->frame_meter_detector_initialized) {
-                        impl->frame_meter_detector = make_unique<FrameMeterDetector>();
-                        FrameMeterConfig fmc;
-                        fmc.latch_frames = impl->config.fm_latch_frames;
-                        fmc.threshold = impl->config.threshold_frame_meter;
-                        fmc.roi_y_start = hud_offset::FRAME_METER_Y;
-                        fmc.roi_y_end = hud_offset::FRAME_METER_Y + 32;
-                        impl->frame_meter_detector->set_config(fmc);
-                        impl->frame_meter_detector->set_template_pack_path(impl->template_pack_path);
-                        impl->frame_meter_detector->init_templates();
-                        impl->frame_meter_detector_initialized = true;
-                    }
-
-                    cout << "[Scanner] Calibration complete: top_y=" << impl->top_y_offset_px
-                         << " bottom_y=" << impl->bottom_y_offset_px
-                         << " (timer_adj=" << impl->current_calibration_result.timer_calibration_adjustment_y
-                         << ", sa_adj=" << impl->current_calibration_result.sa_calibration_adjustment_y << ")" << endl;
-
-                    return true;
-                }
-
-                // Helper: Update round state (logo detection only)
-                static bool update_round_state_lightweight(ScannerImpl* impl, const Mat& frame) {
-                    if (impl->current_round_state == ScannerImpl::RoundState::MATCH_ENDED) {
-                        return false;
-                    }
-
-                    if (!impl->round_logo_templates_loaded) {
-                        impl->load_round_logo_templates();
-                    }
-
-                    if (!impl->round_initialized) {
-                        impl->prev_hp_p1 = 1.0;
-                        impl->prev_hp_p2 = 1.0;
-                        impl->round_initialized = true;
+                        // After calibration, we're already at the fight frame - transition to IN_BATTLE
+                        impl->current_round_state = ScannerImpl::RoundState::IN_BATTLE;
                         impl->last_reset_frame = impl->current_frame;
-                        impl->current_round_state = ScannerImpl::RoundState::WAIT_FIGHT_LOGO;
-                        return false;
+                        // Call on_round_start with calibration result
+                        if (impl->scan_handlers && impl->scan_handlers->on_round_start)
+                        {
+                            impl->scan_handlers->on_round_start(impl->round_index, &impl->current_calibration_result, impl->scan_ctx);
+                        }
+                        break;
                     }
 
+                    // Check for fight logo (for round 2+)
+                    bool round_started = update_round_state_lightweight(impl, frame);
+                    if (round_started)
+                    {
+                        // Round started - call on_round_start
+                        if (impl->scan_handlers && impl->scan_handlers->on_round_start)
+                        {
+                            impl->scan_handlers->on_round_start(impl->round_index, nullptr, impl->scan_ctx);
+                        }
+                    }
+                    break;
+                }
+
+                case ScannerImpl::RoundState::IN_BATTLE:
+                {
+                    // Full analysis
+                    analyze_battle_frame(impl, frame, &tel, &inp, &mov);
+
+                    // Call on_frame callback
+                    if (impl->scan_handlers && impl->scan_handlers->on_frame)
+                    {
+                        impl->scan_handlers->on_frame(&tel, &inp, &mov, impl->scan_ctx);
+                    }
+
+                    if (impl->current_frame % 100 == 0)
+                    {
+                        cout << "[Scanner] Processing frame " << impl->current_frame << " (round " << impl->round_index << ")" << endl;
+                    }
+
+                    // Check for round end
+                    string round_end_logo = impl->detect_round_end_logo(frame);
                     int frames_since_reset = impl->current_frame - impl->last_reset_frame;
                     bool min_interval_passed = (frames_since_reset >= impl->config.round_timer_gap_frames);
 
-                    switch (impl->current_round_state) {
-                        case ScannerImpl::RoundState::WAIT_FIGHT_LOGO: {
-                            double fight_conf = impl->detect_fight_logo(frame, 529, 370);
-                            if (fight_conf > 0.60 && min_interval_passed) {
-                                impl->round_index++;
-                                impl->last_reset_frame = impl->current_frame;
-                                impl->current_round_state = ScannerImpl::RoundState::IN_BATTLE;
-                                cout << "[Scanner] Fight logo detected at frame " << impl->current_frame
-                                     << " (round " << impl->round_index << " started)" << endl;
-                                return true; // Round started
-                            }
-                            break;
-                        }
+                    if (!round_end_logo.empty() && min_interval_passed)
+                    {
+                        // Round ended
+                        compute_round_result(impl, round_end_logo);
+                        impl->current_round_state = ScannerImpl::RoundState::WAIT_NEXT_OR_END;
+                        impl->last_reset_frame = impl->current_frame;
 
-                        case ScannerImpl::RoundState::IN_BATTLE: {
-                            string round_end_logo = impl->detect_round_end_logo(frame);
-                            if (!round_end_logo.empty() && min_interval_passed) {
-                                impl->current_round_state = ScannerImpl::RoundState::WAIT_NEXT_OR_END;
-                                impl->last_reset_frame = impl->current_frame;
-                                cout << "[Scanner] Round end logo detected: " << round_end_logo
-                                     << " at frame " << impl->current_frame
-                                     << " (round " << impl->round_index << " ended)" << endl;
-                            }
-                            break;
-                        }
-
-                        case ScannerImpl::RoundState::WAIT_NEXT_OR_END: {
-                            string round_logo = impl->detect_round_number_logo(frame);
-                            if (!round_logo.empty() && min_interval_passed) {
-                                impl->current_round_state = ScannerImpl::RoundState::WAIT_FIGHT_LOGO;
-                                cout << "[Scanner] Next round logo detected: " << round_logo
-                                     << " at frame " << impl->current_frame
-                                     << " -> waiting for fight (round " << impl->round_index + 1 << ")" << endl;
-                            } else {
-                                double wins_conf = impl->detect_wins_logo(frame, 720, 906);
-                                if (wins_conf > 0.60 && min_interval_passed) {
-                                    impl->current_round_state = ScannerImpl::RoundState::MATCH_ENDED;
-                                    impl->match_ended = true;
-                                    cout << "[Scanner] Wins logo detected at frame " << impl->current_frame
-                                         << " -> match ended" << endl;
-                                }
-                            }
-                            break;
-                        }
-
-                        case ScannerImpl::RoundState::MATCH_ENDED: {
-                            break;
+                        if (impl->scan_handlers && impl->scan_handlers->on_round_end)
+                        {
+                            impl->scan_handlers->on_round_end(impl->round_index, &impl->current_round_result, impl->scan_ctx);
                         }
                     }
-
-                    return false;
+                    break;
                 }
 
-                // Helper: save a single ROI image with bounds check
-                static void save_roi_image(const Mat& normalized, const string& out_dir,
-                                           const string& gauge, const string& player, int frame_number,
-                                           int x, int y, int w, int h) {
-                    Rect roi(x, y, w, h);
-                    if (roi.x >= 0 && roi.y >= 0 &&
-                        roi.x + roi.width <= normalized.cols &&
-                        roi.y + roi.height <= normalized.rows) {
-                        string path = out_dir + "\\" + gauge + "_" + player + "_f" + to_string(frame_number) + ".png";
-                        imwrite(path, normalized(roi));
-                    }
-                }
+                case ScannerImpl::RoundState::WAIT_NEXT_OR_END:
+                {
+                    // Lightweight: logo detection only
+                    update_round_state_lightweight(impl, frame);
 
-                // Helper: Full analysis for battle frames
-                static void analyze_battle_frame(ScannerImpl* impl, const Mat& frame, FrameTelemetryNew* tel, InputEventNew* inp, MoveEventNew* mov) {
-                    // Normalize
-                    NormalizationResult norm_result = impl->normalizer->normalize(frame);
-                    if (!norm_result.success) {
-                        return;
-                    }
-
-                    if (norm_result.normalized_frame.empty()) {
-                        return;
-                    }
-
-                    // Debug: Save gauge ROI images using actual detection values (same as detectors use)
-                    // Every 60 frames only (to avoid saving every frame)
-                    if (impl->debug_save_roi && impl->current_frame % 60 == 0) {
-                        const char* temp_env = getenv("TEMP");
-                        string temp_dir = temp_env ? temp_env : "C:\\Temp";
-                        string out_dir = temp_dir + "\\st6-trainer";
-                        namespace fs = std::filesystem;
-                        fs::create_directories(out_dir);
-
-                        int top_y = impl->top_y_offset_px;
-                        int bottom_y = impl->bottom_y_offset_px;
-                        int frame_number = impl->current_frame;
-
-                        // HP gauge ROI (same as HpGaugeDetector::detect)
-                        constexpr int TIMER_TOP_X = 912;
-                        constexpr int HP_GAUGE_P1 = -745;
-                        constexpr int HP_GAUGE_P2 = 133;
-                        constexpr int HP_GAUGE_Y = 54;
-                        int hp_y = top_y + HP_GAUGE_Y;
-                        int p1_x = TIMER_TOP_X + HP_GAUGE_P1; // 167
-                        int p2_x = TIMER_TOP_X + HP_GAUGE_P2; // 1045
-                        if (impl->hp_gauge_detector_initialized && impl->hp_gauge_detector) {
-                            cv::Size p1_hp_size = impl->hp_gauge_detector->get_p1_gauge_size();
-                            cv::Size p2_hp_size = impl->hp_gauge_detector->get_p2_gauge_size();
-                            save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p1", frame_number,
-                                           p1_x, hp_y, p1_hp_size.width, p1_hp_size.height);
-                            save_roi_image(norm_result.normalized_frame, out_dir, "hp", "p2", frame_number,
-                                           p2_x, hp_y, p2_hp_size.width, p2_hp_size.height);
-                        }
-
-                        // Drive gauge ROI (same as DriveGaugeDetector::detect)
-                        constexpr int DRIVE_GAUGE_P1 = -352;
-                        constexpr int DRIVE_GAUGE_P2 = 114;
-                        constexpr int DRIVE_GAUGE_Y = 87;
-                        int drive_y = top_y + DRIVE_GAUGE_Y;
-                        int p1_drive_x = TIMER_TOP_X + DRIVE_GAUGE_P1; // 560
-                        int p2_drive_x = TIMER_TOP_X + DRIVE_GAUGE_P2; // 1026
-                        int drive_w = impl->drive_gauge_detector ? impl->drive_gauge_detector->get_gauge_width() : 337;
-                        int drive_h = impl->drive_gauge_detector ? impl->drive_gauge_detector->get_gauge_height() : 22;
-                        save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p1", frame_number, p1_drive_x, drive_y, drive_w, drive_h);
-                        save_roi_image(norm_result.normalized_frame, out_dir, "drive", "p2", frame_number, p2_drive_x, drive_y, drive_w, drive_h);
-
-                        // SA gauge ROI (same coordinates and size as GaugeDetector::detect)
-                        int sa_y = bottom_y;
-                        save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p1", frame_number,
-                                       SA_GAUGE_P1_X, sa_y, SA_GAUGE_WIDTH, SA_GAUGE_HEIGHT);
-                        save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p2", frame_number,
-                                       SA_GAUGE_P2_X, sa_y, SA_GAUGE_WIDTH, SA_GAUGE_HEIGHT);
-
-                        cout << "[Debug] Saved gauge ROI images to " << out_dir << " for frame " << frame_number
-                             << " (top_y=" << top_y << ", bottom_y=" << bottom_y << ")" << endl;
-                    }
-
-                    // Fill telemetry
-                    memset(tel, 0, sizeof(FrameTelemetryNew));
-                    tel->frame_number = impl->current_frame;
-                    tel->round_index = impl->round_index;
-
-                    double hp_p1 = 1.0, hp_p2 = 1.0;
-                    if (impl->gauge_detector && impl->gauge_detector_initialized) {
-                        cv::Size hp_p1_size;
-                        cv::Size hp_p2_size;
-                        if (impl->hp_gauge_detector_initialized && impl->hp_gauge_detector) {
-                            hp_p1_size = impl->hp_gauge_detector->get_p1_gauge_size();
-                            hp_p2_size = impl->hp_gauge_detector->get_p2_gauge_size();
-                        }
-                        FrameGauges gauges = impl->gauge_detector->detect(norm_result.normalized_frame,
-                                                                          impl->top_y_offset_px,
-                                                                          impl->bottom_y_offset_px,
-                                                                          hp_p1_size,
-                                                                          hp_p2_size);
-
-                        tel->drive_p1 = gauges.drive_p1.value * 6.0;
-                        tel->sa_p1 = static_cast<int>(std::round(gauges.sa_p1.value * 3.0));
-                        if (tel->sa_p1 < 0) tel->sa_p1 = 0;
-                        if (tel->sa_p1 > 3) tel->sa_p1 = 3;
-                        tel->burnout_p1 = gauges.in_burnout_p1 ? 1 : 0;
-
-                        tel->drive_p2 = gauges.drive_p2.value * 6.0;
-                        tel->sa_p2 = static_cast<int>(std::round(gauges.sa_p2.value * 3.0));
-                        if (tel->sa_p2 < 0) tel->sa_p2 = 0;
-                        if (tel->sa_p2 > 3) tel->sa_p2 = 3;
-                        tel->burnout_p2 = gauges.in_burnout_p2 ? 1 : 0;
-                    } else {
-                        tel->drive_p1 = 6.0;
-                        tel->sa_p1 = 3;
-                        tel->burnout_p1 = 0;
-                        tel->drive_p2 = 6.0;
-                        tel->sa_p2 = 3;
-                        tel->burnout_p2 = 0;
-                    }
-
-                    // HP gauge detector (frame-length based, Phase 6) - overrides HSV-based values
-                    if (impl->hp_gauge_detector_initialized && impl->hp_gauge_detector) {
-                        HpGaugeReading p1_hp, p2_hp;
-                        impl->hp_gauge_detector->detect(norm_result.normalized_frame,
-                                                        impl->top_y_offset_px,
-                                                        p1_hp, p2_hp);
-                        hp_p1 = p1_hp.value;
-                        hp_p2 = p2_hp.value;
-                    }
-
-                    // Drive gauge detector (mask-based, Phase 5) - overrides HSV-based values
-                    if (impl->drive_gauge_detector_initialized && impl->drive_gauge_detector) {
-                        DriveGaugeReading p1_drive, p2_drive;
-                        impl->drive_gauge_detector->detect(norm_result.normalized_frame,
-                                                           impl->top_y_offset_px,
-                                                           p1_drive, p2_drive);
-                        tel->drive_p1 = p1_drive.total_value;
-                        tel->drive_p2 = p2_drive.total_value;
-                    }
-
-                    tel->hp_p1 = hp_p1;
-                    tel->hp_p2 = hp_p2;
-
-                    // Input detection
-                    memset(inp, 0, sizeof(InputEventNew));
-                    inp->frame_number = impl->current_frame;
-                    inp->player = 1; // Default to P1
-                    inp->direction = 0;
-                    inp->direction_held_frames = 0;
-                    inp->buttons_pressed = 0;
-                    inp->input_quality = 0.0f;
-                    inp->is_modern = 0;
-
-                    if (impl->input_tracker_initialized && impl->input_tracker) {
-                        InputSegment seg;
-                        bool got_segment = false;
-
-                        // P1
-                        for (int row = 0; row < impl->config.rows_visible && !got_segment; row++) {
-                            InputRow row_p1 = impl->input_tracker->read_input_row(frame, row, "P1");
-                            if (row_p1.valid && impl->input_tracker->build_segment(row_p1, seg)) {
-                                inp->player = 1;
-                                inp->frame_number = seg.frame_start;
-                                inp->direction = 0; // Would need to parse from seg.directions
-                                inp->direction_held_frames = seg.hold_frames;
-                                inp->buttons_pressed = 0; // Would need to parse from seg.buttons
-                                inp->input_quality = 1.0f;
-                                inp->is_modern = (impl->pending_control_type_p1 == "modern") ? 1 : 0;
-                                got_segment = true;
-                            }
-                        }
-
-                        // P2
-                        if (!got_segment) {
-                            for (int row = 0; row < impl->config.rows_visible && !got_segment; row++) {
-                                InputRow row_p2 = impl->input_tracker->read_input_row(frame, row, "P2");
-                                if (row_p2.valid && impl->input_tracker->build_segment(row_p2, seg)) {
-                                    inp->player = 2;
-                                    inp->frame_number = seg.frame_start;
-                                    inp->direction = 0;
-                                    inp->direction_held_frames = seg.hold_frames;
-                                    inp->buttons_pressed = 0;
-                                    inp->input_quality = 1.0f;
-                                    inp->is_modern = (impl->pending_control_type_p2 == "modern") ? 1 : 0;
-                                    got_segment = true;
-                                }
-                            }
-                        }
-                    }
-
-                    // Frame meter detection
-                    memset(mov, 0, sizeof(MoveEventNew));
-                    mov->frame_number = impl->current_frame;
-                    mov->player = 1;
-                    mov->startup_frames = 0;
-                    mov->active_frames = 0;
-                    mov->recovery_frames = 0;
-                    mov->advantage_on_block = 0;
-                    mov->advantage_on_hit = 0;
-                    mov->move_type = 0;
-                    mov->confidence = 0.0f;
-
-                    if (impl->frame_meter_detector_initialized && impl->frame_meter_detector) {
-                        FrameMeterReading fm = impl->frame_meter_detector->detect(norm_result.normalized_frame, impl->current_frame);
-                        if (fm.detected) {
-                            mov->startup_frames = fm.startup_frames;
-                            mov->active_frames = fm.active_frames;
-                            mov->recovery_frames = fm.recovery_frames;
-                            mov->advantage_on_block = fm.advantage;
-                            mov->advantage_on_hit = fm.advantage;
-                            mov->move_type = 1; // Special
-                            mov->confidence = fm.confidence;
-                            tel->frame_meter_detected = 1;
-                        }
-                    }
-                }
-
-                // Helper: Compute round result
-                static void compute_round_result(ScannerImpl* impl, const string& end_reason_logo) {
-                    memset(&impl->current_round_result, 0, sizeof(RoundResult));
-                    impl->current_round_result.round_index = impl->round_index;
-                    impl->current_round_result.final_hp_p1 = impl->prev_hp_p1;
-                    impl->current_round_result.final_hp_p2 = impl->prev_hp_p2;
-                    impl->current_round_result.round_start_frame = impl->last_reset_frame;
-                    impl->current_round_result.round_end_frame = impl->current_frame;
-                    impl->current_round_result.round_duration_frames = impl->current_frame - impl->last_reset_frame;
-
-                    if (end_reason_logo == "ko") {
-                        impl->current_round_result.end_reason = 0; // KO
-                        // Winner is the one with HP > 0
-                        if (impl->prev_hp_p1 > impl->prev_hp_p2) {
-                            impl->current_round_result.winner = 1;
-                        } else {
-                            impl->current_round_result.winner = 2;
-                        }
-                    } else if (end_reason_logo == "time_over") {
-                        impl->current_round_result.end_reason = 1; // Time Over
-                        if (impl->prev_hp_p1 > impl->prev_hp_p2) {
-                            impl->current_round_result.winner = 1;
-                        } else if (impl->prev_hp_p2 > impl->prev_hp_p1) {
-                            impl->current_round_result.winner = 2;
-                        } else {
-                            impl->current_round_result.winner = 0; // Draw
-                        }
-                    }
-                }
-
-                // Helper: Compute match result
-                static void compute_match_result(ScannerImpl* impl) {
-                    memset(&impl->current_match_result, 0, sizeof(MatchResult));
-                    // Determine match format from total rounds
-                    impl->current_match_result.match_format = 3; // Default BO3
-                    impl->current_match_result.total_rounds = impl->round_index;
-
-                    // Count wins from round results (simplified)
-                    int p1_wins = 0, p2_wins = 0;
-                    // This would need to track round results - simplified for now
-                    impl->current_match_result.p1_wins = p1_wins;
-                    impl->current_match_result.p2_wins = p2_wins;
-                    impl->current_match_result.match_winner = (p1_wins > p2_wins) ? 1 : 2;
-                }
-
-                // ===== New API Functions =====
-
-                SCANNER_API ScannerHandle scanner_open(const char* video_path, const ScanConfig* config) {
-                    try {
-                        if (!video_path) {
-                            g_last_error = "video_path is null";
-                            return nullptr;
-                        }
-
-                        auto* impl = new ScannerImpl();
-
-                        // Parse config JSON if provided
-                        if (config && config->config_json) {
-                            impl->parse_config_json(config->config_json);
-                        }
-
-                        // Copy max_frames from config
-                        if (config) {
-                            impl->config.max_frames = config->max_frames;
-                        }
-
-                        if (!impl->open_video(video_path, config)) {
-                            g_last_error = impl->last_error;
-                            delete impl;
-                            return nullptr;
-                        }
-
-                        // Find fight.png and seek to it
-                        if (!find_fight_frame(impl)) {
-                            g_last_error = impl->last_error;
-                            delete impl;
-                            return nullptr;
-                        }
-
-                        return impl;
-                    }
-                    catch (const std::exception& e) {
-                        g_last_error = std::string("Exception in scanner_open: ") + e.what();
-                        return nullptr;
-                    }
-                    catch (...) {
-                        g_last_error = "Unknown exception in scanner_open";
-                        return nullptr;
-                    }
-                }
-
-                SCANNER_API int scanner_get_total_frames(ScannerHandle h) {
-                    if (!h) {
-                        g_last_error = "Invalid handle";
-                        return -1;
-                    }
-                    auto* impl = static_cast<ScannerImpl*>(h);
-                    return impl->total_frames;
-                }
-
-                SCANNER_API void scanner_close(ScannerHandle h) {
-                    if (h) {
-                        auto* impl = static_cast<ScannerImpl*>(h);
-                        delete impl;
-                    }
-                }
-
-                // Helper: common setup for ROI debug functions
-                SCANNER_API int scanner_scan(ScannerHandle h, const ScanHandlers* handlers) {
-                    try {
-                    if (!h || !handlers) {
-                        g_last_error = "Invalid handle or handlers";
-                        return -1;
-                    }
-
-                    auto* impl = static_cast<ScannerImpl*>(h);
-                    impl->scan_handlers = const_cast<ScanHandlers*>(handlers);
-                    impl->scan_ctx = handlers->ctx;
-
-                    Mat frame;
-                    FrameTelemetryNew tel;
-                    InputEventNew inp;
-                    MoveEventNew mov;
-
-                    // Main loop: finite guarantee via total_frames
-                    // Start from current position (already seeked to fight frame by scanner_open)
-                    int start_frame = impl->current_frame;
-                    int max_frame = impl->total_frames;
-                    if (impl->config.max_frames > 0) {
-                        max_frame = std::min(start_frame + impl->config.max_frames, impl->total_frames);
-                    }
-                    cout << "[Scanner] scanner_scan starting from frame " << start_frame << " to " << max_frame << " of " << impl->total_frames << endl;
-                    for (int frame_idx = start_frame; frame_idx < max_frame; frame_idx++) {
-                        if (!impl->cap.read(frame) || frame.empty()) {
-                            cout << "[Scanner] End of video at frame " << frame_idx << endl;
-                            break;
-                        }
-
-                        impl->current_frame = frame_idx;
-
-                        // Skip black frames
-                        Mat gray;
-                        if (frame.channels() == 3)
-                            cvtColor(frame, gray, COLOR_BGR2GRAY);
-                        else
-                            gray = frame.clone();
-
-                        double min_val, max_val;
-                        minMaxLoc(gray, &min_val, &max_val);
-                        if (max_val < 10.0) {
-                            continue;
-                        }
-
-                        // State machine
-                        switch (impl->current_round_state) {
-                            case ScannerImpl::RoundState::WAIT_FIGHT_LOGO: {
-                                // Run calibration on first round
-                                if (impl->round_index == 1 && !impl->calibration_done) {
-                                    if (!run_calibration_loop(impl)) {
-                                        if (impl->scan_handlers && impl->scan_handlers->on_error) {
-                                            impl->scan_handlers->on_error(g_last_error.c_str(), impl->scan_ctx);
-                                        }
-                                        return -1;
-                                    }
-                                    // After calibration, we're already at the fight frame - transition to IN_BATTLE
-                                    impl->current_round_state = ScannerImpl::RoundState::IN_BATTLE;
-                                    impl->last_reset_frame = impl->current_frame;
-                                    // Call on_round_start with calibration result
-                                    if (impl->scan_handlers && impl->scan_handlers->on_round_start) {
-                                        impl->scan_handlers->on_round_start(impl->round_index, &impl->current_calibration_result, impl->scan_ctx);
-                                    }
-                                    break;
-                                }
-
-                                // Check for fight logo (for round 2+)
-                                bool round_started = update_round_state_lightweight(impl, frame);
-                                if (round_started) {
-                                    // Round started - call on_round_start
-                                    if (impl->scan_handlers && impl->scan_handlers->on_round_start) {
-                                        impl->scan_handlers->on_round_start(impl->round_index, nullptr, impl->scan_ctx);
-                                    }
-                                }
-                                break;
-                            }
-
-                            case ScannerImpl::RoundState::IN_BATTLE: {
-                                // Full analysis
-                                analyze_battle_frame(impl, frame, &tel, &inp, &mov);
-
-                                // Call on_frame callback
-                                if (impl->scan_handlers && impl->scan_handlers->on_frame) {
-                                    impl->scan_handlers->on_frame(&tel, &inp, &mov, impl->scan_ctx);
-                                }
-
-                                if (impl->current_frame % 100 == 0) {
-                                    cout << "[Scanner] Processing frame " << impl->current_frame << " (round " << impl->round_index << ")" << endl;
-                                }
-
-                                // Check for round end
-                                string round_end_logo = impl->detect_round_end_logo(frame);
-                                int frames_since_reset = impl->current_frame - impl->last_reset_frame;
-                                bool min_interval_passed = (frames_since_reset >= impl->config.round_timer_gap_frames);
-
-                                if (!round_end_logo.empty() && min_interval_passed) {
-                                    // Round ended
-                                    compute_round_result(impl, round_end_logo);
-                                    impl->current_round_state = ScannerImpl::RoundState::WAIT_NEXT_OR_END;
-                                    impl->last_reset_frame = impl->current_frame;
-
-                                    if (impl->scan_handlers && impl->scan_handlers->on_round_end) {
-                                        impl->scan_handlers->on_round_end(impl->round_index, &impl->current_round_result, impl->scan_ctx);
-                                    }
-                                }
-                                break;
-                            }
-
-                            case ScannerImpl::RoundState::WAIT_NEXT_OR_END: {
-                                // Lightweight: logo detection only
-                                update_round_state_lightweight(impl, frame);
-
-                                if (impl->match_ended) {
-                                    compute_match_result(impl);
-                                    if (impl->scan_handlers && impl->scan_handlers->on_match_end) {
-                                        impl->scan_handlers->on_match_end(&impl->current_match_result, impl->scan_ctx);
-                                    }
-                                    return 0; // Normal completion
-                                }
-                                break;
-                            }
-
-                            case ScannerImpl::RoundState::MATCH_ENDED: {
-                                compute_match_result(impl);
-                                if (impl->scan_handlers && impl->scan_handlers->on_match_end) {
-                                    impl->scan_handlers->on_match_end(&impl->current_match_result, impl->scan_ctx);
-                                }
-                                return 0; // Normal completion
-                            }
-                        }
-                    }
-
-                    // End of video reached
-                    if (impl->match_ended) {
+                    if (impl->match_ended)
+                    {
                         compute_match_result(impl);
-                        if (impl->scan_handlers && impl->scan_handlers->on_match_end) {
+                        if (impl->scan_handlers && impl->scan_handlers->on_match_end)
+                        {
                             impl->scan_handlers->on_match_end(&impl->current_match_result, impl->scan_ctx);
                         }
+                        return 0; // Normal completion
                     }
-
-                    cout << "[Scanner] scanner_scan completed normally" << endl;
-                    return 0;
-                    }
-                    catch (const std::exception& e) {
-                        g_last_error = std::string("Exception in scanner_scan: ") + e.what();
-                        cout << "[Scanner] Exception: " << g_last_error << endl;
-                        return -1;
-                    }
-                    catch (...) {
-                        g_last_error = "Unknown exception in scanner_scan";
-                        cout << "[Scanner] Unknown exception in scanner_scan" << endl;
-                        return -1;
-                    }
+                    break;
                 }
+
+                case ScannerImpl::RoundState::MATCH_ENDED:
+                {
+                    compute_match_result(impl);
+                    if (impl->scan_handlers && impl->scan_handlers->on_match_end)
+                    {
+                        impl->scan_handlers->on_match_end(&impl->current_match_result, impl->scan_ctx);
+                    }
+                    return 0; // Normal completion
+                }
+                }
+            }
+
+            // End of video reached
+            if (impl->match_ended)
+            {
+                compute_match_result(impl);
+                if (impl->scan_handlers && impl->scan_handlers->on_match_end)
+                {
+                    impl->scan_handlers->on_match_end(&impl->current_match_result, impl->scan_ctx);
+                }
+            }
+
+            cout << "[Scanner] scanner_scan completed normally" << endl;
+            return 0;
+        }
+        catch (const std::exception &e)
+        {
+            g_last_error = std::string("Exception in scanner_scan: ") + e.what();
+            cout << "[Scanner] Exception: " << g_last_error << endl;
+            return -1;
+        }
+        catch (...)
+        {
+            g_last_error = "Unknown exception in scanner_scan";
+            cout << "[Scanner] Unknown exception in scanner_scan" << endl;
+            return -1;
+        }
+    }
 
 } // extern "C"

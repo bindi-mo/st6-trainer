@@ -185,8 +185,8 @@ fn test_scanner_e2e_round_trip() {
 
     // Verify metadata fields are populated
     assert!(!c_arr_to_string_pub(&metadata.match_id).is_empty());
-    assert!(metadata.top_y_offset_px >= 0);
-    assert!(metadata.bottom_y_offset_px >= 0);
+    assert!(metadata.top_y_offset >= 0);
+    assert!(metadata.bottom_y_offset >= 0);
     let ct1 = c_arr_to_string_pub(&metadata.control_type_p1);
     let ct2 = c_arr_to_string_pub(&metadata.control_type_p2);
     assert!(

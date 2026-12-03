@@ -1,4 +1,5 @@
 #include "gauge.h"
+#include "hud_offset.h"
 #include <opencv2/imgproc.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <algorithm>
@@ -14,11 +15,11 @@ namespace st6
     GaugeDetector::GaugeDetector()
     {
         // デフォルト設定 (OpenCV HSV: H 0-179, S 0-255, V 0-255)
-        config_.hp_hsv_min = Scalar(40, 50, 50);    // 緑/黄 HP ゲージ
+        config_.hp_hsv_min = Scalar(40, 50, 50); // 緑/黄 HP ゲージ
         config_.hp_hsv_max = Scalar(90, 255, 255);
         config_.drive_hsv_min = Scalar(15, 100, 100); // オレンジ Drive ゲージ
         config_.drive_hsv_max = Scalar(35, 255, 255);
-        config_.sa_hsv_min = Scalar(100, 50, 50);   // 青 SA ゲージ
+        config_.sa_hsv_min = Scalar(100, 50, 50); // 青 SA ゲージ
         config_.sa_hsv_max = Scalar(130, 255, 255);
         config_.occluded_threshold = 10;
         config_.min_confidence = 0.3;
@@ -31,11 +32,11 @@ namespace st6
         config_ = cfg;
     }
 
-            GaugeReading GaugeDetector::detect_gauge_bar(const Mat &hsv_roi,
-                                                         const Scalar &hsv_min,
-                                                         const Scalar &hsv_max,
-                                                         int bar_height_px,
-                                                         bool fill_from_right)
+    GaugeReading GaugeDetector::detect_gauge_bar(const Mat &hsv_roi,
+                                                 const Scalar &hsv_min,
+                                                 const Scalar &hsv_max,
+                                                 int bar_height_px,
+                                                 bool fill_from_right)
     {
         GaugeReading reading;
         reading.value = 0.0;
@@ -66,7 +67,8 @@ namespace st6
 
         // 充填率 (左から、または右からの連続充填を優先)
         double fill_ratio;
-        if (fill_from_right) {
+        if (fill_from_right)
+        {
             // 右端から左へ測定 (P2 用)
             int leftmost_white = -1;
             for (int x = total_width - 1; x >= 0; x--)
@@ -87,7 +89,9 @@ namespace st6
                 fill_ratio = 0.0;
             else
                 fill_ratio = static_cast<double>(total_width - leftmost_white) / static_cast<double>(total_width);
-        } else {
+        }
+        else
+        {
             // 左端から右へ測定 (P1 用)
             int rightmost_white = -1;
             for (int x = 0; x < total_width; x++)
@@ -136,7 +140,7 @@ namespace st6
     }
 
     FrameGauges GaugeDetector::detect(const Mat &frame,
-                                      int top_y_offset_px, int bottom_y_offset_px,
+                                      int top_y_offset, int bottom_y_offset,
                                       const Size &hp_p1_size, const Size &hp_p2_size)
     {
         FrameGauges gauges;
@@ -149,30 +153,31 @@ namespace st6
         else
             hsv = frame.clone();
 
-        // HP gauge positions in canonical 1920x1080 coordinates.
-        constexpr int HP_GAUGE_P1_X = 167;
-        constexpr int HP_GAUGE_P2_X = 1045;
-        constexpr int HP_GAUGE_Y = 54;
-
         // ヘルパー: ROI の Y 範囲をフレーム境界内にクランプ
-        auto clamp_roi_y = [&](int y_start, int y_end) {
+        auto clamp_roi_y = [&](int y_start, int y_end)
+        {
             y_start = std::max(0, std::min(y_start, frame.rows - 1));
             y_end = std::max(y_start + 1, std::min(y_end, frame.rows));
             return std::make_pair(y_start, y_end);
         };
 
         // ===== HP ゲージ =====
-        // Y 位置: top_y_offset_px + HP_GAUGE_Y (hud_offset 定数使用)
-        int hp_y = top_y_offset_px + HP_GAUGE_Y;
+        // Y 位置: TIMER_TOP_Y + top_y_offset + HP_GAUGE_Y
+        // top_y_offset は TIMER_TOP_Y からのオフセット
+        int hp_y = hud_offset::TIMER_TOP_Y + top_y_offset + hud_offset::HP_GAUGE_Y;
+        int actual_timer_x = hud_offset::TIMER_TOP_X;  // Xオフセットは不要（キャリブレーションで変化しない）
         Mat p1_hp_roi, p2_hp_roi;
         if (hp_p1_size.width > 0 && hp_p1_size.height > 0 &&
-            hp_p2_size.width > 0 && hp_p2_size.height > 0) {
+            hp_p2_size.width > 0 && hp_p2_size.height > 0)
+        {
             auto [p1_hp_ys, p1_hp_ye] = clamp_roi_y(hp_y, hp_y + hp_p1_size.height);
             auto [p2_hp_ys, p2_hp_ye] = clamp_roi_y(hp_y, hp_y + hp_p2_size.height);
+            int p1_hp_x = actual_timer_x + hud_offset::HP_GAUGE_P1;
+            int p2_hp_x = actual_timer_x + hud_offset::HP_GAUGE_P2;
             p1_hp_roi = hsv.rowRange(p1_hp_ys, p1_hp_ye)
-                            .colRange(HP_GAUGE_P1_X, HP_GAUGE_P1_X + hp_p1_size.width);
+                            .colRange(p1_hp_x, p1_hp_x + hp_p1_size.width);
             p2_hp_roi = hsv.rowRange(p2_hp_ys, p2_hp_ye)
-                            .colRange(HP_GAUGE_P2_X, HP_GAUGE_P2_X + hp_p2_size.width);
+                            .colRange(p2_hp_x, p2_hp_x + hp_p2_size.width);
             gauges.hp_p1 = detect_gauge_bar(p1_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max,
                                             hp_p1_size.height, false);
             gauges.hp_p2 = detect_gauge_bar(p2_hp_roi, config_.hp_hsv_min, config_.hp_hsv_max,
@@ -180,8 +185,8 @@ namespace st6
         }
 
         // ===== SA ゲージ =====
-        // Y 位置: bottom_y_offset_px (キャリブレーションで検出された SA ブラケット位置)
-        int sa_y = bottom_y_offset_px;
+        // Y 位置: bottom_y_offset (キャリブレーションで検出された SA ブラケット位置)
+        int sa_y = bottom_y_offset;
         auto [sa_ys, sa_ye] = clamp_roi_y(sa_y, sa_y + SA_GAUGE_HEIGHT);
 
         // SA ゲージ実位置 (canonical 1920x1080)
@@ -219,468 +224,487 @@ namespace st6
         return gauges;
     }
 
-// ===== DriveGaugeDetector Implementation =====
+    // ===== DriveGaugeDetector Implementation =====
 
-DriveGaugeDetector::DriveGaugeDetector()
-{
-    // マスクは未初期化
-    p1_max_pixels_total_ = 0;
-    p2_max_pixels_total_ = 0;
-    for (int i = 0; i < 6; i++) {
-        p1_max_pixels_per_block_[i] = 0;
-        p2_max_pixels_per_block_[i] = 0;
-    }
-}
-
-DriveGaugeDetector::~DriveGaugeDetector() {}
-
-void DriveGaugeDetector::set_config(const DriveGaugeConfig &cfg)
-{
-    config_ = cfg;
-}
-
-bool DriveGaugeDetector::initialize(const std::string &template_pack_path)
-{
-    // P1 マスター画像読み込み
-    std::string p1_path = template_pack_path + "/anchor/upper_p1_full_drive.png";
-    cv::Mat p1_master = cv::imread(p1_path, cv::IMREAD_GRAYSCALE);
-    if (p1_master.empty()) {
-        std::cerr << "[DriveGauge] Failed to load P1 master: " << p1_path << std::endl;
-        return false;
-    }
-
-    // P2 マスター画像読み込み
-    std::string p2_path = template_pack_path + "/anchor/upper_p2_full_drive.png";
-    cv::Mat p2_master = cv::imread(p2_path, cv::IMREAD_GRAYSCALE);
-    if (p2_master.empty()) {
-        std::cerr << "[DriveGauge] Failed to load P2 master: " << p2_path << std::endl;
-        return false;
-    }
-
-    // P1 マスク生成
-    if (!build_masks_from_master(p1_master,
-                                 p1_outer_frame_mask_,
-                                 p1_inner_masks_,
-                                 p1_inner_mask_all_,
-                                 p1_max_pixels_per_block_,
-                                 p1_max_pixels_total_)) {
-        std::cerr << "[DriveGauge] Failed to build P1 masks" << std::endl;
-        return false;
-    }
-
-    // P2 マスク生成
-    if (!build_masks_from_master(p2_master,
-                                 p2_outer_frame_mask_,
-                                 p2_inner_masks_,
-                                 p2_inner_mask_all_,
-                                 p2_max_pixels_per_block_,
-                                 p2_max_pixels_total_)) {
-        std::cerr << "[DriveGauge] Failed to build P2 masks" << std::endl;
-        return false;
-    }
-
-    std::cout << "[DriveGauge] Initialized: P1 max_pixels_total=" << p1_max_pixels_total_
-              << " P2 max_pixels_total=" << p2_max_pixels_total_
-              << " p1_outer_mask_empty=" << p1_outer_frame_mask_.empty()
-              << " p2_outer_mask_empty=" << p2_outer_frame_mask_.empty() << std::endl;
-
-    return true;
-}
-
-bool DriveGaugeDetector::build_masks_from_master(const cv::Mat &master_image,
-                                                 cv::Mat &outer_frame_mask,
-                                                 cv::Mat inner_masks_[6],
-                                                 cv::Mat &inner_mask_all,
-                                                 int max_pixels_per_block_[6],
-                                                 int &max_pixels_total)
-{
-    // 二値化
-    cv::Mat binary;
-    cv::threshold(master_image, binary, config_.binarize_threshold, 255, cv::THRESH_BINARY);
-
-    // 輪郭抽出
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-
-    // 面積フィルタ (ノイズ除去)
-    std::vector<std::vector<cv::Point>> filtered;
-    for (const auto &c : contours) {
-        if (cv::contourArea(c) > config_.min_contour_area) {
-            filtered.push_back(c);
+    DriveGaugeDetector::DriveGaugeDetector()
+    {
+        // マスクは未初期化
+        p1_max_pixels_total_ = 0;
+        p2_max_pixels_total_ = 0;
+        for (int i = 0; i < 6; i++)
+        {
+            p1_max_pixels_per_block_[i] = 0;
+            p2_max_pixels_per_block_[i] = 0;
         }
     }
 
-    // 6ブロックであることを確認
-    if (filtered.size() != 6) {
-        std::cerr << "[DriveGauge] Expected 6 blocks, found " << filtered.size() << std::endl;
-        return false;
+    DriveGaugeDetector::~DriveGaugeDetector() {}
+
+    void DriveGaugeDetector::set_config(const DriveGaugeConfig &cfg)
+    {
+        config_ = cfg;
     }
 
-    // X座標でソート (左→右)
-    std::sort(filtered.begin(), filtered.end(),
-              [](const std::vector<cv::Point> &a, const std::vector<cv::Point> &b) {
-                  return cv::boundingRect(a).x < cv::boundingRect(b).x;
-              });
+    bool DriveGaugeDetector::initialize(const std::string &template_pack_path)
+    {
+        // P1 マスター画像読み込み
+        std::string p1_path = template_pack_path + "/anchor/upper_p1_full_drive.png";
+        cv::Mat p1_master = cv::imread(p1_path, cv::IMREAD_GRAYSCALE);
+        if (p1_master.empty())
+        {
+            std::cerr << "[DriveGauge] Failed to load P1 master: " << p1_path << std::endl;
+            return false;
+        }
 
-    // 外枠マスク生成 (枠線のみ)
-    outer_frame_mask = cv::Mat::zeros(master_image.size(), CV_8UC1);
-    std::vector<std::vector<cv::Point>> all_contours = filtered;
-    cv::drawContours(outer_frame_mask, all_contours, -1, 255, config_.frame_thickness);
+        // P2 マスター画像読み込み
+        std::string p2_path = template_pack_path + "/anchor/upper_p2_full_drive.png";
+        cv::Mat p2_master = cv::imread(p2_path, cv::IMREAD_GRAYSCALE);
+        if (p2_master.empty())
+        {
+            std::cerr << "[DriveGauge] Failed to load P2 master: " << p2_path << std::endl;
+            return false;
+        }
 
-    // 内部マスク生成 (ブロック別)
-    inner_mask_all = cv::Mat::zeros(master_image.size(), CV_8UC1);
-    for (int i = 0; i < 6; i++) {
-        // 輪郭を内側にオフセット (枠線分縮小)
-        std::vector<cv::Point> inner_contour = shrink_contour(filtered[i], config_.frame_thickness);
+        // P1 マスク生成
+        if (!build_masks_from_master(p1_master,
+                                     p1_outer_frame_mask_,
+                                     p1_inner_masks_,
+                                     p1_inner_mask_all_,
+                                     p1_max_pixels_per_block_,
+                                     p1_max_pixels_total_))
+        {
+            std::cerr << "[DriveGauge] Failed to build P1 masks" << std::endl;
+            return false;
+        }
 
-        inner_masks_[i] = cv::Mat::zeros(master_image.size(), CV_8UC1);
-        std::vector<std::vector<cv::Point>> poly{inner_contour};
-        cv::fillPoly(inner_masks_[i], poly, 255);
+        // P2 マスク生成
+        if (!build_masks_from_master(p2_master,
+                                     p2_outer_frame_mask_,
+                                     p2_inner_masks_,
+                                     p2_inner_mask_all_,
+                                     p2_max_pixels_per_block_,
+                                     p2_max_pixels_total_))
+        {
+            std::cerr << "[DriveGauge] Failed to build P2 masks" << std::endl;
+            return false;
+        }
 
-        // 最大ピクセル数記録
-        max_pixels_per_block_[i] = cv::countNonZero(inner_masks_[i]);
+        std::cout << "[DriveGauge] Initialized: P1 max_pixels_total=" << p1_max_pixels_total_
+                  << " P2 max_pixels_total=" << p2_max_pixels_total_
+                  << " p1_outer_mask_empty=" << p1_outer_frame_mask_.empty()
+                  << " p2_outer_mask_empty=" << p2_outer_frame_mask_.empty() << std::endl;
 
-        // 合算マスクに追加
-        inner_mask_all |= inner_masks_[i];
+        return true;
     }
 
-    max_pixels_total = cv::countNonZero(inner_mask_all);
+    bool DriveGaugeDetector::build_masks_from_master(const cv::Mat &master_image,
+                                                     cv::Mat &outer_frame_mask,
+                                                     cv::Mat inner_masks_[6],
+                                                     cv::Mat &inner_mask_all,
+                                                     int max_pixels_per_block_[6],
+                                                     int &max_pixels_total)
+    {
+        // 二値化
+        cv::Mat binary;
+        cv::threshold(master_image, binary, config_.binarize_threshold, 255, cv::THRESH_BINARY);
 
-    return true;
-}
+        // 輪郭抽出
+        std::vector<std::vector<cv::Point>> contours;
+        cv::findContours(binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
 
-void DriveGaugeDetector::detect(const cv::Mat &normalized_frame,
-                                int top_y_offset_px,
-                                DriveGaugeReading &out_p1,
-                                DriveGaugeReading &out_p2)
-{
-    // P1/P2 結果を初期化
-    out_p1 = DriveGaugeReading{};
-    out_p2 = DriveGaugeReading{};
-
-    // ROI 位置計算 (hud_offset 定数使用)
-    constexpr int TIMER_TOP_X = 912;
-    constexpr int DRIVE_GAUGE_P1 = -352;
-    constexpr int DRIVE_GAUGE_P2 = 114;
-    constexpr int DRIVE_GAUGE_Y = 87;
-
-    int p1_x = TIMER_TOP_X + DRIVE_GAUGE_P1;  // 560
-    int p2_x = TIMER_TOP_X + DRIVE_GAUGE_P2;  // 1026
-    int drive_y = top_y_offset_px + DRIVE_GAUGE_Y;
-    int drive_w = config_.gauge_width;   // 337
-    int drive_h = config_.gauge_height;  // 22
-
-    // フレーム境界チェック
-    if (p1_x < 0 || p1_x + drive_w > normalized_frame.cols ||
-        p2_x < 0 || p2_x + drive_w > normalized_frame.cols ||
-        drive_y < 0 || drive_y + drive_h > normalized_frame.rows) {
-        std::cerr << "[DriveGauge] ROI out of bounds: p1_x=" << p1_x
-                  << " p2_x=" << p2_x << " drive_y=" << drive_y << std::endl;
-        return;
-    }
-
-    // ROI 切り出し
-    cv::Mat p1_roi = normalized_frame(cv::Rect(p1_x, drive_y, drive_w, drive_h));
-    cv::Mat p2_roi = normalized_frame(cv::Rect(p2_x, drive_y, drive_w, drive_h));
-
-    // HSV 変換
-    cv::Mat p1_hsv, p2_hsv;
-    cv::cvtColor(p1_roi, p1_hsv, cv::COLOR_BGR2HSV);
-    cv::cvtColor(p2_roi, p2_hsv, cv::COLOR_BGR2HSV);
-
-    // マスクが初期化されていない場合はスキップ
-    if (p1_outer_frame_mask_.empty() || p2_outer_frame_mask_.empty()) {
-        std::cerr << "[DriveGauge] Masks not initialized: p1_empty=" << p1_outer_frame_mask_.empty()
-                  << " p2_empty=" << p2_outer_frame_mask_.empty() << std::endl;
-        return;
-    }
-
-    // ステップ 2-2: バーンアウト判定 (P1/P2 別)
-    cv::Mat p1_v, p2_v;
-    cv::extractChannel(p1_hsv, p1_v, 2);  // Vチャンネル
-    cv::extractChannel(p2_hsv, p2_v, 2);
-
-    double p1_frame_brightness = cv::mean(p1_v, p1_outer_frame_mask_)[0];
-    double p2_frame_brightness = cv::mean(p2_v, p2_outer_frame_mask_)[0];
-
-    bool p1_burnout = p1_frame_brightness < config_.burnout_frame_threshold;
-    bool p2_burnout = p2_frame_brightness < config_.burnout_frame_threshold;
-
-    out_p1.burnout = p1_burnout;
-    out_p2.burnout = p2_burnout;
-
-    // バーンアウト時は残量 0 で即返却
-    if (p1_burnout && p2_burnout) {
-        return;
-    }
-
-    // ステップ 2-3: ゲージ色マスク生成
-    cv::Mat p1_gauge_mask, p2_gauge_mask;
-    cv::inRange(p1_hsv, config_.gauge_hsv_min, config_.gauge_hsv_max, p1_gauge_mask);
-    cv::inRange(p2_hsv, config_.gauge_hsv_min, config_.gauge_hsv_max, p2_gauge_mask);
-
-    // ノイズ除去
-    cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-    cv::morphologyEx(p1_gauge_mask, p1_gauge_mask, cv::MORPH_OPEN, kernel);
-    cv::morphologyEx(p2_gauge_mask, p2_gauge_mask, cv::MORPH_OPEN, kernel);
-
-    // ステップ 2-4: ブロック単位残量計測 (P1)
-    if (!p1_burnout) {
-        out_p1.total_value = 0.0;
-        out_p1.filled_blocks = 0;
-        for (int i = 0; i < 6; i++) {
-            out_p1.blocks[i] = measure_block(p1_hsv, p1_inner_masks_[i], p1_max_pixels_per_block_[i]);
-            out_p1.total_value += out_p1.blocks[i].value;
-            if (out_p1.blocks[i].value > 0.95) {
-                out_p1.filled_blocks++;
+        // 面積フィルタ (ノイズ除去)
+        std::vector<std::vector<cv::Point>> filtered;
+        for (const auto &c : contours)
+        {
+            if (cv::contourArea(c) > config_.min_contour_area)
+            {
+                filtered.push_back(c);
             }
         }
-        out_p1.total_value = std::clamp(out_p1.total_value, 0.0, 6.0);
+
+        // 6ブロックであることを確認
+        if (filtered.size() != 6)
+        {
+            std::cerr << "[DriveGauge] Expected 6 blocks, found " << filtered.size() << std::endl;
+            return false;
+        }
+
+        // X座標でソート (左→右)
+        std::sort(filtered.begin(), filtered.end(),
+                  [](const std::vector<cv::Point> &a, const std::vector<cv::Point> &b)
+                  {
+                      return cv::boundingRect(a).x < cv::boundingRect(b).x;
+                  });
+
+        // 外枠マスク生成 (枠線のみ)
+        outer_frame_mask = cv::Mat::zeros(master_image.size(), CV_8UC1);
+        std::vector<std::vector<cv::Point>> all_contours = filtered;
+        cv::drawContours(outer_frame_mask, all_contours, -1, 255, config_.frame_thickness);
+
+        // 内部マスク生成 (ブロック別)
+        inner_mask_all = cv::Mat::zeros(master_image.size(), CV_8UC1);
+        for (int i = 0; i < 6; i++)
+        {
+            // 輪郭を内側にオフセット (枠線分縮小)
+            std::vector<cv::Point> inner_contour = shrink_contour(filtered[i], config_.frame_thickness);
+
+            inner_masks_[i] = cv::Mat::zeros(master_image.size(), CV_8UC1);
+            std::vector<std::vector<cv::Point>> poly{inner_contour};
+            cv::fillPoly(inner_masks_[i], poly, 255);
+
+            // 最大ピクセル数記録
+            max_pixels_per_block_[i] = cv::countNonZero(inner_masks_[i]);
+
+            // 合算マスクに追加
+            inner_mask_all |= inner_masks_[i];
+        }
+
+        max_pixels_total = cv::countNonZero(inner_mask_all);
+
+        return true;
     }
 
-    // ステップ 2-4: ブロック単位残量計測 (P2)
-    if (!p2_burnout) {
-        out_p2.total_value = 0.0;
-        out_p2.filled_blocks = 0;
-        for (int i = 0; i < 6; i++) {
-            out_p2.blocks[i] = measure_block(p2_hsv, p2_inner_masks_[i], p2_max_pixels_per_block_[i]);
-            out_p2.total_value += out_p2.blocks[i].value;
-            if (out_p2.blocks[i].value > 0.95) {
-                out_p2.filled_blocks++;
+    void DriveGaugeDetector::detect(const cv::Mat &normalized_frame,
+                                    int top_y_offset,
+                                    DriveGaugeReading &out_p1,
+                                    DriveGaugeReading &out_p2)
+    {
+        // P1/P2 結果を初期化
+        out_p1 = DriveGaugeReading{};
+        out_p2 = DriveGaugeReading{};
+
+        int p1_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P1;
+        int p2_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2;
+        int drive_y = hud_offset::TIMER_TOP_Y + top_y_offset + hud_offset::DRIVE_GAUGE_Y;
+        int drive_w = config_.gauge_width;  // 337
+        int drive_h = config_.gauge_height; // 22
+
+        // フレーム境界チェック
+        if (p1_x < 0 || p1_x + drive_w > normalized_frame.cols ||
+            p2_x < 0 || p2_x + drive_w > normalized_frame.cols ||
+            drive_y < 0 || drive_y + drive_h > normalized_frame.rows)
+        {
+            std::cerr << "[DriveGauge] ROI out of bounds: p1_x=" << p1_x
+                      << " p2_x=" << p2_x << " drive_y=" << drive_y << std::endl;
+            return;
+        }
+
+        // ROI 切り出し
+        cv::Mat p1_roi = normalized_frame(cv::Rect(p1_x, drive_y, drive_w, drive_h));
+        cv::Mat p2_roi = normalized_frame(cv::Rect(p2_x, drive_y, drive_w, drive_h));
+
+        // HSV 変換
+        cv::Mat p1_hsv, p2_hsv;
+        cv::cvtColor(p1_roi, p1_hsv, cv::COLOR_BGR2HSV);
+        cv::cvtColor(p2_roi, p2_hsv, cv::COLOR_BGR2HSV);
+
+        // マスクが初期化されていない場合はスキップ
+        if (p1_outer_frame_mask_.empty() || p2_outer_frame_mask_.empty())
+        {
+            std::cerr << "[DriveGauge] Masks not initialized: p1_empty=" << p1_outer_frame_mask_.empty()
+                      << " p2_empty=" << p2_outer_frame_mask_.empty() << std::endl;
+            return;
+        }
+
+        // ステップ 2-2: バーンアウト判定 (P1/P2 別)
+        cv::Mat p1_v, p2_v;
+        cv::extractChannel(p1_hsv, p1_v, 2); // Vチャンネル
+        cv::extractChannel(p2_hsv, p2_v, 2);
+
+        double p1_frame_brightness = cv::mean(p1_v, p1_outer_frame_mask_)[0];
+        double p2_frame_brightness = cv::mean(p2_v, p2_outer_frame_mask_)[0];
+
+        bool p1_burnout = p1_frame_brightness < config_.burnout_frame_threshold;
+        bool p2_burnout = p2_frame_brightness < config_.burnout_frame_threshold;
+
+        out_p1.burnout = p1_burnout;
+        out_p2.burnout = p2_burnout;
+
+        // バーンアウト時は残量 0 で即返却
+        if (p1_burnout && p2_burnout)
+        {
+            return;
+        }
+
+        // ステップ 2-3: ゲージ色マスク生成
+        cv::Mat p1_gauge_mask, p2_gauge_mask;
+        cv::inRange(p1_hsv, config_.gauge_hsv_min, config_.gauge_hsv_max, p1_gauge_mask);
+        cv::inRange(p2_hsv, config_.gauge_hsv_min, config_.gauge_hsv_max, p2_gauge_mask);
+
+        // ノイズ除去
+        cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
+        cv::morphologyEx(p1_gauge_mask, p1_gauge_mask, cv::MORPH_OPEN, kernel);
+        cv::morphologyEx(p2_gauge_mask, p2_gauge_mask, cv::MORPH_OPEN, kernel);
+
+        // ステップ 2-4: ブロック単位残量計測 (P1)
+        if (!p1_burnout)
+        {
+            out_p1.total_value = 0.0;
+            out_p1.filled_blocks = 0;
+            for (int i = 0; i < 6; i++)
+            {
+                out_p1.blocks[i] = measure_block(p1_hsv, p1_inner_masks_[i], p1_max_pixels_per_block_[i]);
+                out_p1.total_value += out_p1.blocks[i].value;
+                if (out_p1.blocks[i].value > 0.95)
+                {
+                    out_p1.filled_blocks++;
+                }
             }
+            out_p1.total_value = std::clamp(out_p1.total_value, 0.0, 6.0);
         }
-        out_p2.total_value = std::clamp(out_p2.total_value, 0.0, 6.0);
-    }
 
-    // ステップ 2-5: 時間平滑化 (P1)
-    if (!p1_burnout) {
-        for (int i = 0; i < 6; i++) {
-            p1_history_[i].push_back(out_p1.blocks[i].value);
-            if (static_cast<int>(p1_history_[i].size()) > config_.smoothing_frames) {
-                p1_history_[i].pop_front();
+        // ステップ 2-4: ブロック単位残量計測 (P2)
+        if (!p2_burnout)
+        {
+            out_p2.total_value = 0.0;
+            out_p2.filled_blocks = 0;
+            for (int i = 0; i < 6; i++)
+            {
+                out_p2.blocks[i] = measure_block(p2_hsv, p2_inner_masks_[i], p2_max_pixels_per_block_[i]);
+                out_p2.total_value += out_p2.blocks[i].value;
+                if (out_p2.blocks[i].value > 0.95)
+                {
+                    out_p2.filled_blocks++;
+                }
             }
-            double avg = std::accumulate(p1_history_[i].begin(), p1_history_[i].end(), 0.0) /
-                         static_cast<double>(p1_history_[i].size());
-            out_p1.blocks[i].value = avg;
+            out_p2.total_value = std::clamp(out_p2.total_value, 0.0, 6.0);
         }
-        p1_total_history_.push_back(out_p1.total_value);
-        if (static_cast<int>(p1_total_history_.size()) > config_.smoothing_frames) {
-            p1_total_history_.pop_front();
-        }
-        out_p1.total_value = std::accumulate(p1_total_history_.begin(), p1_total_history_.end(), 0.0) /
-                             static_cast<double>(p1_total_history_.size());
-        out_p1.total_value = std::clamp(out_p1.total_value, 0.0, 6.0);
-    }
 
-    // ステップ 2-5: 時間平滑化 (P2)
-    if (!p2_burnout) {
-        for (int i = 0; i < 6; i++) {
-            p2_history_[i].push_back(out_p2.blocks[i].value);
-            if (static_cast<int>(p2_history_[i].size()) > config_.smoothing_frames) {
-                p2_history_[i].pop_front();
+        // ステップ 2-5: 時間平滑化 (P1)
+        if (!p1_burnout)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                p1_history_[i].push_back(out_p1.blocks[i].value);
+                if (static_cast<int>(p1_history_[i].size()) > config_.smoothing_frames)
+                {
+                    p1_history_[i].pop_front();
+                }
+                double avg = std::accumulate(p1_history_[i].begin(), p1_history_[i].end(), 0.0) /
+                             static_cast<double>(p1_history_[i].size());
+                out_p1.blocks[i].value = avg;
             }
-            double avg = std::accumulate(p2_history_[i].begin(), p2_history_[i].end(), 0.0) /
-                         static_cast<double>(p2_history_[i].size());
-            out_p2.blocks[i].value = avg;
+            p1_total_history_.push_back(out_p1.total_value);
+            if (static_cast<int>(p1_total_history_.size()) > config_.smoothing_frames)
+            {
+                p1_total_history_.pop_front();
+            }
+            out_p1.total_value = std::accumulate(p1_total_history_.begin(), p1_total_history_.end(), 0.0) /
+                                 static_cast<double>(p1_total_history_.size());
+            out_p1.total_value = std::clamp(out_p1.total_value, 0.0, 6.0);
         }
-        p2_total_history_.push_back(out_p2.total_value);
-        if (static_cast<int>(p2_total_history_.size()) > config_.smoothing_frames) {
-            p2_total_history_.pop_front();
+
+        // ステップ 2-5: 時間平滑化 (P2)
+        if (!p2_burnout)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                p2_history_[i].push_back(out_p2.blocks[i].value);
+                if (static_cast<int>(p2_history_[i].size()) > config_.smoothing_frames)
+                {
+                    p2_history_[i].pop_front();
+                }
+                double avg = std::accumulate(p2_history_[i].begin(), p2_history_[i].end(), 0.0) /
+                             static_cast<double>(p2_history_[i].size());
+                out_p2.blocks[i].value = avg;
+            }
+            p2_total_history_.push_back(out_p2.total_value);
+            if (static_cast<int>(p2_total_history_.size()) > config_.smoothing_frames)
+            {
+                p2_total_history_.pop_front();
+            }
+            out_p2.total_value = std::accumulate(p2_total_history_.begin(), p2_total_history_.end(), 0.0) /
+                                 static_cast<double>(p2_total_history_.size());
+            out_p2.total_value = std::clamp(out_p2.total_value, 0.0, 6.0);
         }
-        out_p2.total_value = std::accumulate(p2_total_history_.begin(), p2_total_history_.end(), 0.0) /
-                             static_cast<double>(p2_total_history_.size());
-        out_p2.total_value = std::clamp(out_p2.total_value, 0.0, 6.0);
-    }
-}
-
-bool DriveGaugeDetector::check_burnout(const cv::Mat &hsv_roi, const cv::Mat &outer_frame_mask) const
-{
-    cv::Mat v_channel;
-    cv::extractChannel(hsv_roi, v_channel, 2);
-    double brightness = cv::mean(v_channel, outer_frame_mask)[0];
-    return brightness < config_.burnout_frame_threshold;
-}
-
-BlockReading DriveGaugeDetector::measure_block(const cv::Mat &hsv_roi,
-                                               const cv::Mat &inner_mask,
-                                               int max_pixels) const
-{
-    BlockReading reading{};
-
-    // ゲージ色マスク生成
-    cv::Mat gauge_mask;
-    cv::inRange(hsv_roi, config_.gauge_hsv_min, config_.gauge_hsv_max, gauge_mask);
-
-    // ノイズ除去
-    cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-    cv::morphologyEx(gauge_mask, gauge_mask, cv::MORPH_OPEN, kernel);
-
-    // 内部マスク適用
-    cv::Mat masked;
-    cv::bitwise_and(gauge_mask, inner_mask, masked);
-    int current_pixels = cv::countNonZero(masked);
-
-    // 残量割合
-    double ratio = max_pixels > 0
-                       ? static_cast<double>(current_pixels) / static_cast<double>(max_pixels)
-                       : 0.0;
-
-    reading.value = std::clamp(ratio, 0.0, 1.0);
-    reading.confidence = std::min(ratio * 2.0, 1.0);
-    reading.occluded = (current_pixels < config_.occluded_threshold);
-
-    return reading;
-}
-
-std::vector<cv::Point> DriveGaugeDetector::shrink_contour(const std::vector<cv::Point> &contour,
-                                                          int offset_px) const
-{
-    // 輪郭の外接矩形を取得
-    cv::Rect rect = cv::boundingRect(contour);
-
-    // 内側にオフセット (枠線分縮小)
-    int shrink = offset_px;
-    cv::Rect inner_rect(rect.x + shrink, rect.y + shrink,
-                        rect.width - 2 * shrink, rect.height - 2 * shrink);
-
-    // 有効範囲チェック
-    if (inner_rect.width <= 0 || inner_rect.height <= 0) {
-        return contour;  // 縮小不可の場合は元の輪郭を返す
     }
 
-    // 内接矩形の4頂点を返す (簡易的な内側オフセット)
-    std::vector<cv::Point> inner_contour;
-    inner_contour.push_back(cv::Point(inner_rect.x, inner_rect.y));
-    inner_contour.push_back(cv::Point(inner_rect.x + inner_rect.width, inner_rect.y));
-    inner_contour.push_back(cv::Point(inner_rect.x + inner_rect.width, inner_rect.y + inner_rect.height));
-    inner_contour.push_back(cv::Point(inner_rect.x, inner_rect.y + inner_rect.height));
-
-    return inner_contour;
-}
-
-// ===== HpGaugeDetector Implementation =====
-
-HpGaugeDetector::HpGaugeDetector()
-{
-    p1_full_pixels_ = 0;
-    p2_full_pixels_ = 0;
-    p1_gauge_size_ = cv::Size(0, 0);
-    p2_gauge_size_ = cv::Size(0, 0);
-}
-
-HpGaugeDetector::~HpGaugeDetector() {}
-
-void HpGaugeDetector::set_config(const HpGaugeConfig &cfg)
-{
-    config_ = cfg;
-}
-
-bool HpGaugeDetector::initialize(const std::string &template_pack_path)
-{
-    // P1 マスター画像読み込み
-    std::string p1_path = template_pack_path + "/anchor/upper_p1_full_hp.png";
-    cv::Mat p1_master = cv::imread(p1_path, cv::IMREAD_GRAYSCALE);
-    if (p1_master.empty()) {
-        std::cerr << "[HpGauge] Failed to load P1 master: " << p1_path << std::endl;
-        return false;
+    bool DriveGaugeDetector::check_burnout(const cv::Mat &hsv_roi, const cv::Mat &outer_frame_mask) const
+    {
+        cv::Mat v_channel;
+        cv::extractChannel(hsv_roi, v_channel, 2);
+        double brightness = cv::mean(v_channel, outer_frame_mask)[0];
+        return brightness < config_.burnout_frame_threshold;
     }
 
-    // P2 マスター画像読み込み
-    std::string p2_path = template_pack_path + "/anchor/upper_p2_full_hp.png";
-    cv::Mat p2_master = cv::imread(p2_path, cv::IMREAD_GRAYSCALE);
-    if (p2_master.empty()) {
-        std::cerr << "[HpGauge] Failed to load P2 master: " << p2_path << std::endl;
-        return false;
+    BlockReading DriveGaugeDetector::measure_block(const cv::Mat &hsv_roi,
+                                                   const cv::Mat &inner_mask,
+                                                   int max_pixels) const
+    {
+        BlockReading reading{};
+
+        // ゲージ色マスク生成
+        cv::Mat gauge_mask;
+        cv::inRange(hsv_roi, config_.gauge_hsv_min, config_.gauge_hsv_max, gauge_mask);
+
+        // ノイズ除去
+        cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
+        cv::morphologyEx(gauge_mask, gauge_mask, cv::MORPH_OPEN, kernel);
+
+        // 内部マスク適用
+        cv::Mat masked;
+        cv::bitwise_and(gauge_mask, inner_mask, masked);
+        int current_pixels = cv::countNonZero(masked);
+
+        // 残量割合
+        double ratio = max_pixels > 0
+                           ? static_cast<double>(current_pixels) / static_cast<double>(max_pixels)
+                           : 0.0;
+
+        reading.value = std::clamp(ratio, 0.0, 1.0);
+        reading.confidence = std::min(ratio * 2.0, 1.0);
+        reading.occluded = (current_pixels < config_.occluded_threshold);
+
+        return reading;
     }
 
-    p1_gauge_size_ = p1_master.size();
-    p2_gauge_size_ = p2_master.size();
+    std::vector<cv::Point> DriveGaugeDetector::shrink_contour(const std::vector<cv::Point> &contour,
+                                                              int offset_px) const
+    {
+        // 輪郭の外接矩形を取得
+        cv::Rect rect = cv::boundingRect(contour);
 
-    // 満タン時のバー色ピクセル数を記録
-    cv::Mat p1_binary, p2_binary;
-    cv::threshold(p1_master, p1_binary, config_.bar_threshold, 255, cv::THRESH_BINARY);
-    cv::threshold(p2_master, p2_binary, config_.bar_threshold, 255, cv::THRESH_BINARY);
-    p1_full_pixels_ = cv::countNonZero(p1_binary);
-    p2_full_pixels_ = cv::countNonZero(p2_binary);
+        // 内側にオフセット (枠線分縮小)
+        int shrink = offset_px;
+        cv::Rect inner_rect(rect.x + shrink, rect.y + shrink,
+                            rect.width - 2 * shrink, rect.height - 2 * shrink);
 
-    std::cout << "[HpGauge] Initialized: P1 full_pixels=" << p1_full_pixels_
-              << " P2 full_pixels=" << p2_full_pixels_ << std::endl;
+        // 有効範囲チェック
+        if (inner_rect.width <= 0 || inner_rect.height <= 0)
+        {
+            return contour; // 縮小不可の場合は元の輪郭を返す
+        }
 
-    return true;
-}
+        // 内接矩形の4頂点を返す (簡易的な内側オフセット)
+        std::vector<cv::Point> inner_contour;
+        inner_contour.push_back(cv::Point(inner_rect.x, inner_rect.y));
+        inner_contour.push_back(cv::Point(inner_rect.x + inner_rect.width, inner_rect.y));
+        inner_contour.push_back(cv::Point(inner_rect.x + inner_rect.width, inner_rect.y + inner_rect.height));
+        inner_contour.push_back(cv::Point(inner_rect.x, inner_rect.y + inner_rect.height));
 
-void HpGaugeDetector::detect(const cv::Mat &normalized_frame,
-                             int top_y_offset_px,
-                             HpGaugeReading &out_p1,
-                             HpGaugeReading &out_p2)
-{
-    // 結果を初期化
-    out_p1 = HpGaugeReading{};
-    out_p2 = HpGaugeReading{};
-
-    // ROI 位置計算 (hud_offset 定数使用)
-    constexpr int TIMER_TOP_X = 912;
-    constexpr int HP_GAUGE_P1 = -745;
-    constexpr int HP_GAUGE_P2 = 133;
-    constexpr int HP_GAUGE_Y = 54;
-
-    int p1_x = TIMER_TOP_X + HP_GAUGE_P1;  // 167
-    int p2_x = TIMER_TOP_X + HP_GAUGE_P2;  // 1045
-    int hp_y = top_y_offset_px + HP_GAUGE_Y;
-    int p1_hp_w = p1_gauge_size_.width;
-    int p1_hp_h = p1_gauge_size_.height;
-    int p2_hp_w = p2_gauge_size_.width;
-    int p2_hp_h = p2_gauge_size_.height;
-
-    // フレーム境界チェック
-    if (p1_x < 0 || p1_x + p1_hp_w > normalized_frame.cols ||
-        p2_x < 0 || p2_x + p2_hp_w > normalized_frame.cols ||
-        hp_y < 0 ||
-        hp_y + p1_hp_h > normalized_frame.rows ||
-        hp_y + p2_hp_h > normalized_frame.rows) {
-        std::cerr << "[HpGauge] ROI out of bounds: p1_x=" << p1_x
-                  << " p2_x=" << p2_x << " hp_y=" << hp_y << std::endl;
-        return;
+        return inner_contour;
     }
 
-    // ROI 切り出し
-    cv::Mat p1_roi = normalized_frame(cv::Rect(p1_x, hp_y, p1_hp_w, p1_hp_h));
-    cv::Mat p2_roi = normalized_frame(cv::Rect(p2_x, hp_y, p2_hp_w, p2_hp_h));
+    // ===== HpGaugeDetector Implementation =====
 
-    // グレースケール変換
-    cv::Mat p1_gray, p2_gray;
-    cv::cvtColor(p1_roi, p1_gray, cv::COLOR_BGR2GRAY);
-    cv::cvtColor(p2_roi, p2_gray, cv::COLOR_BGR2GRAY);
+    HpGaugeDetector::HpGaugeDetector()
+    {
+        p1_full_pixels_ = 0;
+        p2_full_pixels_ = 0;
+        p1_gauge_size_ = cv::Size(0, 0);
+        p2_gauge_size_ = cv::Size(0, 0);
+    }
 
-    // 二値化 (バー色を検出)
-    cv::Mat p1_bar_mask, p2_bar_mask;
-    cv::threshold(p1_gray, p1_bar_mask, config_.bar_threshold, 255, cv::THRESH_BINARY);
-    cv::threshold(p2_gray, p2_bar_mask, config_.bar_threshold, 255, cv::THRESH_BINARY);
+    HpGaugeDetector::~HpGaugeDetector() {}
 
-    // ノイズ除去
-    cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-    cv::morphologyEx(p1_bar_mask, p1_bar_mask, cv::MORPH_OPEN, kernel);
-    cv::morphologyEx(p2_bar_mask, p2_bar_mask, cv::MORPH_OPEN, kernel);
+    void HpGaugeDetector::set_config(const HpGaugeConfig &cfg)
+    {
+        config_ = cfg;
+    }
 
-    // バー色ピクセル数をカウント
-    int p1_bar_px = cv::countNonZero(p1_bar_mask);
-    int p2_bar_px = cv::countNonZero(p2_bar_mask);
+    bool HpGaugeDetector::initialize(const std::string &template_pack_path)
+    {
+        // P1 マスター画像読み込み
+        std::string p1_path = template_pack_path + "/anchor/upper_p1_full_hp.png";
+        cv::Mat p1_master = cv::imread(p1_path, cv::IMREAD_GRAYSCALE);
+        if (p1_master.empty())
+        {
+            std::cerr << "[HpGauge] Failed to load P1 master: " << p1_path << std::endl;
+            return false;
+        }
 
-    // 満タン時のピクセル数と比較して残率を算出
-    out_p1.value = p1_full_pixels_ > 0
-                       ? std::clamp(static_cast<double>(p1_bar_px) / static_cast<double>(p1_full_pixels_), 0.0, 1.0)
-                       : 0.0;
-    out_p2.value = p2_full_pixels_ > 0
-                       ? std::clamp(static_cast<double>(p2_bar_px) / static_cast<double>(p2_full_pixels_), 0.0, 1.0)
-                       : 0.0;
+        // P2 マスター画像読み込み
+        std::string p2_path = template_pack_path + "/anchor/upper_p2_full_hp.png";
+        cv::Mat p2_master = cv::imread(p2_path, cv::IMREAD_GRAYSCALE);
+        if (p2_master.empty())
+        {
+            std::cerr << "[HpGauge] Failed to load P2 master: " << p2_path << std::endl;
+            return false;
+        }
 
-    // 信頼度
-    out_p1.confidence = (out_p1.value > 0.0) ? 1.0 : 0.0;
-    out_p2.confidence = (out_p2.value > 0.0) ? 1.0 : 0.0;
+        p1_gauge_size_ = p1_master.size();
+        p2_gauge_size_ = p2_master.size();
 
-    // 遮蔽判定
-    out_p1.occluded = (out_p1.value < config_.min_confidence);
-    out_p2.occluded = (out_p2.value < config_.min_confidence);
-}
+        // 満タン時のバー色ピクセル数を記録
+        cv::Mat p1_binary, p2_binary;
+        cv::threshold(p1_master, p1_binary, config_.bar_threshold, 255, cv::THRESH_BINARY);
+        cv::threshold(p2_master, p2_binary, config_.bar_threshold, 255, cv::THRESH_BINARY);
+        p1_full_pixels_ = cv::countNonZero(p1_binary);
+        p2_full_pixels_ = cv::countNonZero(p2_binary);
+
+        std::cout << "[HpGauge] Initialized: P1 full_pixels=" << p1_full_pixels_
+                  << " P2 full_pixels=" << p2_full_pixels_ << std::endl;
+
+        return true;
+    }
+
+    void HpGaugeDetector::detect(const cv::Mat &normalized_frame,
+                                 int top_y_offset,
+                                 HpGaugeReading &out_p1,
+                                 HpGaugeReading &out_p2)
+    {
+        // 結果を初期化
+        out_p1 = HpGaugeReading{};
+        out_p2 = HpGaugeReading{};
+
+        int p1_x = hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P1;
+        int p2_x = hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P2;
+        int hp_y = hud_offset::TIMER_TOP_Y + top_y_offset + hud_offset::HP_GAUGE_Y;
+        int p1_hp_w = p1_gauge_size_.width;
+        int p1_hp_h = p1_gauge_size_.height;
+        int p2_hp_w = p2_gauge_size_.width;
+        int p2_hp_h = p2_gauge_size_.height;
+
+        // フレーム境界チェック
+        if (p1_x < 0 || p1_x + p1_hp_w > normalized_frame.cols ||
+            p2_x < 0 || p2_x + p2_hp_w > normalized_frame.cols ||
+            hp_y < 0 ||
+            hp_y + p1_hp_h > normalized_frame.rows ||
+            hp_y + p2_hp_h > normalized_frame.rows)
+        {
+            std::cerr << "[HpGauge] ROI out of bounds: p1_x=" << p1_x
+                      << " p2_x=" << p2_x << " hp_y=" << hp_y << std::endl;
+            return;
+        }
+
+        // ROI 切り出し
+        cv::Mat p1_roi = normalized_frame(cv::Rect(p1_x, hp_y, p1_hp_w, p1_hp_h));
+        cv::Mat p2_roi = normalized_frame(cv::Rect(p2_x, hp_y, p2_hp_w, p2_hp_h));
+
+        // グレースケール変換
+        cv::Mat p1_gray, p2_gray;
+        cv::cvtColor(p1_roi, p1_gray, cv::COLOR_BGR2GRAY);
+        cv::cvtColor(p2_roi, p2_gray, cv::COLOR_BGR2GRAY);
+
+        // 二値化 (バー色を検出)
+        cv::Mat p1_bar_mask, p2_bar_mask;
+        cv::threshold(p1_gray, p1_bar_mask, config_.bar_threshold, 255, cv::THRESH_BINARY);
+        cv::threshold(p2_gray, p2_bar_mask, config_.bar_threshold, 255, cv::THRESH_BINARY);
+
+        // ノイズ除去
+        cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
+        cv::morphologyEx(p1_bar_mask, p1_bar_mask, cv::MORPH_OPEN, kernel);
+        cv::morphologyEx(p2_bar_mask, p2_bar_mask, cv::MORPH_OPEN, kernel);
+
+        // バー色ピクセル数をカウント
+        int p1_bar_px = cv::countNonZero(p1_bar_mask);
+        int p2_bar_px = cv::countNonZero(p2_bar_mask);
+
+        // 満タン時のピクセル数と比較して残率を算出
+        out_p1.value = p1_full_pixels_ > 0
+                           ? std::clamp(static_cast<double>(p1_bar_px) / static_cast<double>(p1_full_pixels_), 0.0, 1.0)
+                           : 0.0;
+        out_p2.value = p2_full_pixels_ > 0
+                           ? std::clamp(static_cast<double>(p2_bar_px) / static_cast<double>(p2_full_pixels_), 0.0, 1.0)
+                           : 0.0;
+
+        // 信頼度
+        out_p1.confidence = (out_p1.value > 0.0) ? 1.0 : 0.0;
+        out_p2.confidence = (out_p2.value > 0.0) ? 1.0 : 0.0;
+
+        // 遮蔽判定
+        out_p1.occluded = (out_p1.value < config_.min_confidence);
+        out_p2.occluded = (out_p2.value < config_.min_confidence);
+    }
 
 } // namespace st6

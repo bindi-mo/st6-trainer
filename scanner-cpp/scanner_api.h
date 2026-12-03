@@ -149,6 +149,7 @@ extern "C"
     {
         int timer_calibration_adjustment_y;  // >=0 (down only, base 47)
         int sa_calibration_adjustment_y;     // >=0 (up only=subtract, base 987)
+        int timer_x_offset_px;               // Horizontal offset of timer template top-left from expected X=912
         char detected_char_p1[32];
         char detected_char_p2[32];
         char detected_control_type_p1[16];   // "classic" | "modern"

@@ -292,8 +292,8 @@ pub fn scanner_version() -> Result<[i32; 3], String> {
 pub fn set_manual_offsets(
     app: tauri::AppHandle,
     video_path: String,
-    top_y_offset_px: i32,
-    bottom_y_offset_px: i32,
+    top_y_offset: i32,
+    bottom_y_offset: i32,
     manual_verified: bool,
 ) -> Result<bool, String> {
     let scanner = Scanner::new(&app, &video_path, None).map_err(|e| e.to_string())?;
@@ -303,7 +303,7 @@ pub fn set_manual_offsets(
 
     let mv = if manual_verified { 1 } else { 0 };
     scanner
-        .set_manual_offsets(top_y_offset_px, bottom_y_offset_px, mv)
+        .set_manual_offsets(top_y_offset, bottom_y_offset, mv)
         .map_err(|e| e.to_string())
 }
 

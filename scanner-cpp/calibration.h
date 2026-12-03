@@ -29,8 +29,8 @@ struct AnchorMatch {
 struct CalibrationAnchorResult {
     bool upper_success;
     bool lower_success;
-    int top_y_offset_px;
-    int bottom_y_offset_px;
+    int top_y_offset;
+    int bottom_y_offset;
     double upper_confidence;
     double lower_confidence;
     std::string error_code;
@@ -40,39 +40,39 @@ struct CalibrationAnchorResult {
 class Calibration {
 public:
     Calibration(const std::string& template_pack_path, const CalibrationConfig& config);
-    
+
     // Load anchor templates from template pack
     bool load_templates();
-    
+
     // Calibrate upper HUD group (HP/Drive/Names)
     CalibrationAnchorResult calibrate_upper(const cv::Mat& frame);
-    
+
     // Calibrate lower HUD group (SA/FrameMeter/ColorBars)
     CalibrationAnchorResult calibrate_lower(const cv::Mat& frame);
-    
+
     // Get loaded anchor template paths
     const std::vector<std::string>& get_upper_anchors() const { return upper_anchors_; }
     const std::vector<std::string>& get_lower_anchors() const { return lower_anchors_; }
-    
+
     // Check if templates are loaded
     bool is_ready() const { return !upper_templates_.empty() || !lower_templates_.empty(); }
 
 private:
     std::string template_pack_path_;
     CalibrationConfig config_;
-    
+
     std::vector<std::string> upper_anchors_;
     std::vector<std::string> lower_anchors_;
     std::vector<cv::Mat> upper_templates_;
     std::vector<cv::Mat> lower_templates_;
-    
+
     // Match a single anchor template in the search band
-    AnchorMatch match_anchor(const cv::Mat& frame, const cv::Mat& anchor_template, 
+    AnchorMatch match_anchor(const cv::Mat& frame, const cv::Mat& anchor_template,
                             int band_y_start, int band_y_end,
                             int x_start = 0, int x_end = -1);
-    
+
     // Compute consensus from multiple anchor matches
-    bool compute_consensus(const std::vector<AnchorMatch>& matches, 
+    bool compute_consensus(const std::vector<AnchorMatch>& matches,
                           int& consensus_offset, double& consensus_confidence);
 };
 
