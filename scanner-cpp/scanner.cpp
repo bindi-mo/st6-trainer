@@ -1717,6 +1717,7 @@ extern "C"
         return false;
     }
 
+#ifdef SCANNER_DEBUG
     // Helper: save a single ROI image with bounds check
     static void save_roi_image(const Mat &normalized, const string &out_dir,
                                const string &gauge, const string &player, int frame_number,
@@ -1731,6 +1732,7 @@ extern "C"
             imwrite(path, normalized(roi));
         }
     }
+#endif
 
     // Helper: Full analysis for battle frames
     static void analyze_battle_frame(ScannerImpl *impl, const Mat &frame, FrameTelemetryNew *tel, InputEventNew *inp, MoveEventNew *mov)

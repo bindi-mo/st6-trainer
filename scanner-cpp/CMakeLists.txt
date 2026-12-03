@@ -3,6 +3,10 @@ cmake_minimum_required(VERSION 3.16)
 # Unify the runtime to static (/MT), the same as OpenCV
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "MSVC runtime library" FORCE)
 
+# Define SCANNER_DEBUG only in Debug configuration
+# (Avoid _DEBUG to prevent conflicts with release-built OpenCV static libs)
+add_compile_definitions($<$<CONFIG:Debug>:SCANNER_DEBUG>)
+
 project(st6_scanner LANGUAGES CXX)
 
 # C++ Standard Settings
