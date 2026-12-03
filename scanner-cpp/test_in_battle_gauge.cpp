@@ -22,6 +22,7 @@ static bool g_round1_ended = false;
 static bool g_hp_valid = true;
 static bool g_drive_valid = true;
 static bool g_sa_valid = true;
+static ScannerHandle g_scanner_handle = nullptr;
 
 static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, const MoveEventNew* mov, void* ctx)
 {
@@ -47,6 +48,12 @@ static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, 
                     tel->hp_p1, tel->drive_p1, tel->sa_p1,
                     tel->hp_p2, tel->drive_p2, tel->sa_p2);
         g_output_frame_count++;
+
+        // Save HP ROI images for visual inspection
+        int ret = scanner_save_roi_hp_gauge(g_scanner_handle, tel->frame_number);
+        if (ret != 0) {
+            std::cerr << "[Test InBattleGauge] scanner_save_roi_debug failed: " << scanner_get_last_error() << std::endl;
+        }
     }
 }
 
@@ -115,6 +122,8 @@ int main(int argc, char* argv[])
         std::cerr << "[Test InBattleGauge] Failed to open scanner: " << scanner_get_last_error() << std::endl;
         return 1;
     }
+
+    g_scanner_handle = handle;
 
     std::cout << "[Test InBattleGauge] Scanner opened successfully" << std::endl;
 

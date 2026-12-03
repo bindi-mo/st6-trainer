@@ -57,22 +57,22 @@ extern "C"
     {
         int frame_number;        // Frame number in video (0+)
         int round_index;         // Current round (1+)
-        
+
         // HP (0.0-1.0)
         double hp_p1, hp_p2;
-        
+
         // Drive gauge (0.0-6.0)
         double drive_p1, drive_p2;
-        
+
         // SA gauge (0-3)
         int sa_p1, sa_p2;
-        
+
         // Burnout state (0/1)
         int burnout_p1, burnout_p2;
-        
+
         // Remaining time (seconds)
         int remaining_time_sec;
-        
+
         // Frame meter detection flag
         int frame_meter_detected;
     } FrameTelemetryNew;
@@ -82,21 +82,21 @@ extern "C"
     {
         int frame_number;
         int player;              // 1=P1, 2=P2
-        
+
         // Direction (8 directions + neutral)
         // 0=5(neutral), 1=8, 2=9, 3=6, 4=3, 5=2, 6=1, 7=4, 8=7
         int direction;
         int direction_held_frames;
-        
+
         // Button bitmask
         // bit0=LP, bit1=MP, bit2=HP, bit3=LK, bit4=MK, bit5=HK
         // bit6=Drive, bit7=SA1, bit8=SA2, bit9=SA3
         int buttons_pressed;
         int buttons_held_frames[10];
-        
+
         // Input quality (0.0-1.0)
         float input_quality;
-        
+
         // Classic/Modern detection
         int is_modern;           // 1=Modern, 0=Classic
     } InputEventNew;
@@ -106,15 +106,15 @@ extern "C"
     {
         int frame_number;
         int player;              // 1=P1, 2=P2
-        
+
         int startup_frames;
         int active_frames;
         int recovery_frames;
         int advantage_on_block;
         int advantage_on_hit;
-        
+
         int move_type;           // 0=Normal, 1=Special, 2=Super, 3=SA1, 4=SA2, 5=SA3, 6=Drive Impact, etc.
-        
+
         float confidence;
     } MoveEventNew;
 
@@ -189,6 +189,24 @@ extern "C"
     // Main analysis function: internally streams all frames, calls callbacks
     // Returns: 0=normal completion, -1=error
     SCANNER_API int scanner_scan(ScannerHandle h, const ScanHandlers* handlers);
+
+    // Debug: Save HP gauge ROI images for a specific frame
+    // Seeks to frame_number, normalizes, crops P1/P2 HP ROIs,
+    // and saves them as <TEMP>/st6-trainer/hp_p1|p2_f<frame>.png
+    // Returns: 0=success, -1=error
+    SCANNER_API int scanner_save_roi_hp_gauge(ScannerHandle h, int frame_number);
+
+    // Debug: Save Drive gauge ROI images for a specific frame
+    // Seeks to frame_number, normalizes, crops P1/P2 Drive ROIs,
+    // and saves them as <TEMP>/st6-trainer/drive_p1|p2_f<frame>.png
+    // Returns: 0=success, -1=error
+    SCANNER_API int scanner_save_roi_drive_gauge(ScannerHandle h, int frame_number);
+
+    // Debug: Save SA gauge ROI images for a specific frame
+    // Seeks to frame_number, normalizes, crops P1/P2 SA ROIs,
+    // and saves them as <TEMP>/st6-trainer/sa_p1|p2_f<frame>.png
+    // Returns: 0=success, -1=error
+    SCANNER_API int scanner_save_roi_sa_gauge(ScannerHandle h, int frame_number);
 
 #ifdef __cplusplus
 }

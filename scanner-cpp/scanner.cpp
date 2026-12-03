@@ -11,6 +11,7 @@
 #include <string>
 #include <cstring>
 #include <ctime>
+#include <cstdlib>
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -1883,6 +1884,133 @@ extern "C"
                         auto* impl = static_cast<ScannerImpl*>(h);
                         delete impl;
                     }
+                }
+
+                // Helper: common setup for ROI debug functions
+                static bool prepare_roi_debug_frame(ScannerHandle h, int frame_number, Mat& out_normalized, string& out_dir) {
+                    if (!h) {
+                        g_last_error = "Invalid handle";
+                        return false;
+                    }
+
+                    auto* impl = static_cast<ScannerImpl*>(h);
+
+                    // Save current capture position and seek to the specified frame
+                    double current_pos = impl->cap.get(CAP_PROP_POS_FRAMES);
+                    impl->cap.set(CAP_PROP_POS_FRAMES, frame_number);
+                    Mat frame;
+                    if (!impl->cap.read(frame) || frame.empty()) {
+                        // Restore position on failure
+                        impl->cap.set(CAP_PROP_POS_FRAMES, current_pos);
+                        g_last_error = "Failed to read frame " + to_string(frame_number);
+                        return false;
+                    }
+                    // Restore capture position so the main scan loop is not disrupted
+                    impl->cap.set(CAP_PROP_POS_FRAMES, current_pos + 1.0);
+
+                    // Normalize the frame
+                    NormalizationResult norm_result = impl->normalizer->normalize(frame);
+                    if (!norm_result.success || norm_result.normalized_frame.empty()) {
+                        g_last_error = "Failed to normalize frame " + to_string(frame_number);
+                        return false;
+                    }
+                    out_normalized = norm_result.normalized_frame;
+
+                    // Determine output directory: <TEMP>/st6-trainer/
+                    const char* temp_env = getenv("TEMP");
+                    string temp_dir = temp_env ? temp_env : "C:\\Temp";
+                    out_dir = temp_dir + "\\st6-trainer";
+                    // Create directory (ignore error if already exists)
+                    namespace fs = std::filesystem;
+                    fs::create_directories(out_dir);
+
+                    return true;
+                }
+
+                // Helper: save a single ROI image with bounds check
+                static void save_roi_image(const Mat& normalized, const string& out_dir,
+                                           const string& gauge, const string& player, int frame_number,
+                                           int x, int y, int w, int h) {
+                    Rect roi(x, y, w, h);
+                    if (roi.x >= 0 && roi.y >= 0 &&
+                        roi.x + roi.width <= normalized.cols &&
+                        roi.y + roi.height <= normalized.rows) {
+                        string path = out_dir + "\\" + gauge + "_" + player + "_f" + to_string(frame_number) + ".png";
+                        imwrite(path, normalized(roi));
+                    }
+                }
+
+                // Debug: Save HP gauge ROI images for a specific frame
+                SCANNER_API int scanner_save_roi_hp_gauge(ScannerHandle h, int frame_number) {
+                    Mat normalized;
+                    string out_dir;
+                    if (!prepare_roi_debug_frame(h, frame_number, normalized, out_dir)) {
+                        return -1;
+                    }
+
+                    auto* impl = static_cast<ScannerImpl*>(h);
+                    int top_y = impl->top_y_offset_px;
+                    int hp_y = top_y + hud_offset::HP_GAUGE_Y;
+
+                    // P1 HP ROI: x=TIMER_TOP_X+HP_GAUGE_P1, y=top_y+HP_GAUGE_Y, w=704, h=36
+                    save_roi_image(normalized, out_dir, "hp", "p1", frame_number,
+                                   hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P1, hp_y, 704, 36);
+                    // P2 HP ROI: x=TIMER_TOP_X+HP_GAUGE_P2, y=top_y+HP_GAUGE_Y, w=704, h=36
+                    save_roi_image(normalized, out_dir, "hp", "p2", frame_number,
+                                   hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P2, hp_y, 704, 36);
+
+                    cout << "[Debug] Saved HP ROI images to " << out_dir << " for frame " << frame_number
+                         << " (top_y=" << top_y << ")" << endl;
+
+                    return 0;
+                }
+
+                // Debug: Save Drive gauge ROI images for a specific frame
+                SCANNER_API int scanner_save_roi_drive_gauge(ScannerHandle h, int frame_number) {
+                    Mat normalized;
+                    string out_dir;
+                    if (!prepare_roi_debug_frame(h, frame_number, normalized, out_dir)) {
+                        return -1;
+                    }
+
+                    auto* impl = static_cast<ScannerImpl*>(h);
+                    int top_y = impl->top_y_offset_px;
+                    int drive_y = top_y + hud_offset::DRIVE_GAUGE_Y;
+
+                    // P1 Drive ROI: x=TIMER_TOP_X+DRIVE_GAUGE_P1, y=top_y+DRIVE_GAUGE_Y, w=337, h=22
+                    save_roi_image(normalized, out_dir, "drive", "p1", frame_number,
+                                   hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P1, drive_y, 337, 22);
+                    // P2 Drive ROI: x=TIMER_TOP_X+DRIVE_GAUGE_P2, y=top_y+DRIVE_GAUGE_Y, w=337, h=22
+                    save_roi_image(normalized, out_dir, "drive", "p2", frame_number,
+                                   hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2, drive_y, 337, 22);
+
+                    cout << "[Debug] Saved Drive ROI images to " << out_dir << " for frame " << frame_number
+                         << " (top_y=" << top_y << ")" << endl;
+
+                    return 0;
+                }
+
+                // Debug: Save SA gauge ROI images for a specific frame
+                SCANNER_API int scanner_save_roi_sa_gauge(ScannerHandle h, int frame_number) {
+                    Mat normalized;
+                    string out_dir;
+                    if (!prepare_roi_debug_frame(h, frame_number, normalized, out_dir)) {
+                        return -1;
+                    }
+
+                    auto* impl = static_cast<ScannerImpl*>(h);
+                    int bottom_y = impl->bottom_y_offset_px;
+                    int sa_y = bottom_y;
+
+                    // P1 SA ROI: x=0, y=bottom_y, w=960, h=30
+                    save_roi_image(normalized, out_dir, "sa", "p1", frame_number, 0, sa_y, 960, 30);
+                    // P2 SA ROI: x=960, y=bottom_y, w=960, h=30
+                    save_roi_image(normalized, out_dir, "sa", "p2", frame_number, 960, sa_y, 960, 30);
+
+                    cout << "[Debug] Saved SA ROI images to " << out_dir << " for frame " << frame_number
+                         << " (bottom_y=" << bottom_y << ")" << endl;
+
+                    return 0;
                 }
 
                 SCANNER_API int scanner_scan(ScannerHandle h, const ScanHandlers* handlers) {
