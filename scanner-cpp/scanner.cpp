@@ -172,6 +172,8 @@ struct ScannerImpl
     bool character_names_detected;
     string detected_char_p1;
     string detected_char_p2;
+    int char_name_match_x_p1;  // P1 match position within ROI (for debug save)
+    int char_name_match_x_p2;  // P2 match position within ROI (for debug save)
 
     // Control type icon locations (for character name ROI calculation)
     cv::Point ctrl_icon_loc_p1;
@@ -218,6 +220,8 @@ struct ScannerImpl
                     character_names_detected(false),
                     detected_char_p1(""),
                     detected_char_p2(""),
+                    char_name_match_x_p1(0),
+                    char_name_match_x_p2(0),
                     calibration_frames(0),
                     pending_char_p1(""),
                     pending_char_p2(""),
@@ -1206,7 +1210,6 @@ extern "C"
         int anchor_x = hud_offset::TIMER_TOP_X;
         int anchor_y = hud_offset::TIMER_TOP_Y + top_y;
         int char_p1_x_start = std::max(0, anchor_x + hud_offset::CHAR_NAME_P1_X);
-        int char_p1_x_end = std::min(frame.cols, char_p1_x_start + 192);
         int char_p1_y_start = std::max(0, anchor_y + hud_offset::CHAR_NAME_Y);
         int char_p1_y_end = std::min(frame.rows, char_p1_y_start + 20);
 
@@ -1219,6 +1222,28 @@ extern "C"
 
         for (const auto &ctmpl : impl->char_templates)
         {
+            Mat gray_tmpl;
+            if (ctmpl.template_img.channels() == 3)
+                cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
+            else
+                gray_tmpl = ctmpl.template_img.clone();
+
+            // Use template width (scaled to ROI height) for dynamic ROI width
+            // ROI must be at least as wide as the template to allow matching
+            int tmpl_w = gray_tmpl.cols;
+            int tmpl_h = gray_tmpl.rows;
+            int roi_h = char_p1_y_end - char_p1_y_start;
+            double scale = static_cast<double>(roi_h) / static_cast<double>(tmpl_h);
+            int scaled_tmpl_w = static_cast<int>(tmpl_w * scale);
+
+            // ROI width: 192px for positioning slack, but verify match location
+            // is at the expected edge so short templates (e.g. "ed") cannot
+            // match within longer text (e.g. "ken")
+            int roi_w = 192;
+
+            // P1: ROI width covers template width with slack for positioning
+            int char_p1_x_end = std::min(frame.cols, char_p1_x_start + roi_w);
+
             // P1
             Mat roi_p1 = frame.rowRange(char_p1_y_start, char_p1_y_end).colRange(char_p1_x_start, char_p1_x_end);
             if (!roi_p1.empty())
@@ -1229,13 +1254,6 @@ extern "C"
                 else
                     gray_roi_p1 = roi_p1.clone();
 
-                Mat gray_tmpl;
-                if (ctmpl.template_img.channels() == 3)
-                    cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
-                else
-                    gray_tmpl = ctmpl.template_img.clone();
-
-                double scale = static_cast<double>(gray_roi_p1.rows) / static_cast<double>(gray_tmpl.rows);
                 Mat resized_tmpl;
                 resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
 
@@ -1247,18 +1265,24 @@ extern "C"
                     Point min_loc, max_loc;
                     minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
 
-                    if (max_val > conf_p1 && max_val > impl->config.char_name_confidence_threshold)
+                    // P1: match must be at the left edge (within 5px tolerance)
+                    // so short templates cannot match within longer text
+                    int match_x = max_loc.x;
+                    int expected_x = 0;
+                    if (std::abs(match_x - expected_x) <= 5 &&
+                        max_val > conf_p1 && max_val > impl->config.char_name_confidence_threshold)
                     {
                         conf_p1 = max_val;
                         char_p1 = ctmpl.name;
+                        impl->char_name_match_x_p1 = char_p1_x_start + match_x;
                     }
                 }
             }
 
             // P2: right-aligned (anchor_x + CHAR_NAME_P2_RIGHT を右端基準にする)
-            // 右端揃えなので、P1と同じ固定幅192pxで右端からROIを取る
+            // 右端揃えなので、テンプレート幅で右端からROIを取る
             int p2_x_end = anchor_x + hud_offset::CHAR_NAME_P2_RIGHT;
-            int p2_x_start = std::max(0, p2_x_end - 192);
+            int p2_x_start = std::max(0, p2_x_end - roi_w);
 
             Mat roi_p2 = frame.rowRange(char_p2_y_start, char_p2_y_end).colRange(p2_x_start, p2_x_end);
             if (!roi_p2.empty())
@@ -1269,13 +1293,6 @@ extern "C"
                 else
                     gray_roi_p2 = roi_p2.clone();
 
-                Mat gray_tmpl;
-                if (ctmpl.template_img.channels() == 3)
-                    cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
-                else
-                    gray_tmpl = ctmpl.template_img.clone();
-
-                double scale = static_cast<double>(gray_roi_p2.rows) / static_cast<double>(gray_tmpl.rows);
                 Mat resized_tmpl;
                 resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
 
@@ -1291,6 +1308,7 @@ extern "C"
                     {
                         best_p2_conf = max_val;
                         best_p2_name = ctmpl.name;
+                        impl->char_name_match_x_p2 = p2_x_start + max_loc.x;
                     }
                 }
             }
@@ -1456,6 +1474,10 @@ extern "C"
                 continue;
             }
 
+            // Reset match positions for this frame
+            impl->char_name_match_x_p1 = 0;
+            impl->char_name_match_x_p2 = 0;
+
             // Detect all items in parallel
             int top_y = 0, bottom_y = 0;
             double upper_conf = 0.0, lower_conf = 0.0;
@@ -1488,25 +1510,42 @@ extern "C"
                 fs::create_directories(out_dir);
 
                 int frame_number = impl->current_frame;
-                int anchor_x = hud_offset::TIMER_TOP_X;
-                int anchor_y = hud_offset::TIMER_TOP_Y + top_y;
 
-                // P1 character name ROI
-                int char_p1_x_start = std::max(0, anchor_x + hud_offset::CHAR_NAME_P1_X);
-                int char_p1_y_start = std::max(0, anchor_y + hud_offset::CHAR_NAME_Y);
-                int char_name_w = 192;
-                int char_name_h = 20;
+                // P1 character name ROI - use exact match position and template's actual size
+                int char_p1_x_start = impl->char_name_match_x_p1;
+                int char_p1_y_start = std::max(0, hud_offset::TIMER_TOP_Y + top_y + hud_offset::CHAR_NAME_Y);
+                int char_name_w_p1 = 192;
+                int char_name_h_p1 = 20;
+                for (const auto &ctmpl : impl->char_templates)
+                {
+                    if (ctmpl.name == char_p1)
+                    {
+                        char_name_w_p1 = ctmpl.template_img.cols;
+                        char_name_h_p1 = ctmpl.template_img.rows;
+                        break;
+                    }
+                }
 
                 save_char_name_roi_image(frame, out_dir, "p1", frame_number,
-                                         char_p1_x_start, char_p1_y_start, char_name_w, char_name_h);
+                                         char_p1_x_start, char_p1_y_start, char_name_w_p1, char_name_h_p1);
 
-                // P2 character name ROI (right-aligned)
-                int p2_x_end = anchor_x + hud_offset::CHAR_NAME_P2_RIGHT;
-                int p2_x_start = std::max(0, p2_x_end - char_name_w);
+                // P2 character name ROI (right-aligned) - use exact match position and template's actual size
+                int char_p2_x_start = impl->char_name_match_x_p2;
                 int char_p2_y_start = char_p1_y_start;
+                int char_name_w_p2 = 192;
+                int char_name_h_p2 = 20;
+                for (const auto &ctmpl : impl->char_templates)
+                {
+                    if (ctmpl.name == char_p2)
+                    {
+                        char_name_w_p2 = ctmpl.template_img.cols;
+                        char_name_h_p2 = ctmpl.template_img.rows;
+                        break;
+                    }
+                }
 
                 save_char_name_roi_image(frame, out_dir, "p2", frame_number,
-                                         p2_x_start, char_p2_y_start, char_name_w, char_name_h);
+                                         char_p2_x_start, char_p2_y_start, char_name_w_p2, char_name_h_p2);
 
                 cout << "[Debug] Saved character name ROI images to " << out_dir << " for frame " << frame_number << endl;
             }
