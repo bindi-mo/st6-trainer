@@ -53,10 +53,12 @@ namespace st6
         GaugeReading drive_p1;
         GaugeReading sa_p1;
         bool in_burnout_p1;
+        bool drive_low_p1;
         GaugeReading hp_p2;
         GaugeReading drive_p2;
         GaugeReading sa_p2;
         bool in_burnout_p2;
+        bool drive_low_p2;
     };
 
     // ゲージ検出器 (HSVベース)
@@ -110,6 +112,7 @@ namespace st6
         double total_value;      // 0.0-6.0 (合計ドライブ残量)
         int filled_blocks;       // 完全に満タンのブロック数 (0-6)
         bool burnout;            // バーンアウト状態
+        bool drive_low;          // 2ブロック以下かつオレンジ/点滅検出時 true
     };
 
     // ドライブゲージ設定
@@ -118,6 +121,10 @@ namespace st6
         // HSV 範囲 (緑/黄色のドライブゲージ色)
         cv::Scalar gauge_hsv_min = cv::Scalar(30, 60, 60);
         cv::Scalar gauge_hsv_max = cv::Scalar(75, 255, 255);
+
+        // HSV 範囲 (オレンジ色のドライブゲージ低下色)
+        cv::Scalar drive_hsv_min_orange = cv::Scalar(10, 100, 100);
+        cv::Scalar drive_hsv_max_orange = cv::Scalar(25, 255, 255);
 
         // バーンアウト判定閾値 (外枠マスク領域の平均輝度)
         double burnout_frame_threshold = 50.0;
@@ -143,6 +150,15 @@ namespace st6
 
         // 遮蔽判定閾値 (ピクセル数)
         int occluded_threshold = 10;
+
+        // ドライブゲージ低下判定閾値 (ブロック数、2以下で低下とみなす)
+        int low_drive_threshold_blocks = 2;
+
+        // 点滅検知フレーム数
+        int blink_detect_frames = 5;
+
+        // 点滅判定輝度差閾値
+        double blink_brightness_threshold = 30.0;
     };
 
     // ドライブゲージ検出器 (マスクベース、6ブロック)
@@ -201,6 +217,13 @@ namespace st6
                                    const cv::Mat &inner_mask,
                                    int max_pixels) const;
 
+        // ブロック単位残量計測 (HSV 範囲指定版、オレンジ色ゲージ用)
+        BlockReading measure_block(const cv::Mat &hsv_roi,
+                                   const cv::Mat &inner_mask,
+                                   int max_pixels,
+                                   const cv::Scalar &hsv_min,
+                                   const cv::Scalar &hsv_max) const;
+
         // 輪郭を内側にオフセット (枠線分縮小)
         std::vector<cv::Point> shrink_contour(const std::vector<cv::Point> &contour,
                                               int offset_px) const;
@@ -210,6 +233,10 @@ namespace st6
         std::array<std::deque<double>, 6> p2_history_;
         std::deque<double> p1_total_history_;
         std::deque<double> p2_total_history_;
+
+        // 点滅検知用輝度履歴 (P1/P2別)
+        std::deque<double> p1_brightness_history_;
+        std::deque<double> p2_brightness_history_;
     };
 
     // ===== HP Gauge Detector (Frame-length based) =====
@@ -263,6 +290,10 @@ namespace st6
         int p2_full_pixels_;
         cv::Size p1_gauge_size_;
         cv::Size p2_gauge_size_;
+
+        // 前フレームの HP ゲージ値キャッシュ (HP は増加しないため、増加検出時に前値を返す)
+        double p1_prev_value_ = -1.0;
+        double p2_prev_value_ = -1.0;
 
         HpGaugeConfig config_;
 

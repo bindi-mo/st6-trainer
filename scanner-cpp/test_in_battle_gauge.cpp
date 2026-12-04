@@ -39,14 +39,16 @@ static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, 
     if (tel->drive_p2 < 0.0 || tel->drive_p2 > 6.0) g_drive_valid = false;
     if (tel->sa_p1 < 0 || tel->sa_p1 > 3) g_sa_valid = false;
     if (tel->sa_p2 < 0 || tel->sa_p2 > 3) g_sa_valid = false;
+    if (tel->drive_low_p1 < 0 || tel->drive_low_p1 > 1) g_drive_valid = false;
+    if (tel->drive_low_p2 < 0 || tel->drive_low_p2 > 1) g_drive_valid = false;
 
     // Output every 60 frames (1 second @ 60fps) for per-frame verification
     if (g_frame_count % 60 == 0) {
         double elapsed_sec = static_cast<double>(tel->frame_number) / 60.0;
-        std::printf("[Test InBattleGauge] Frame %4d (%5.1fs): P1(HP=%.2f, DG=%.1f, SA=%d), P2(HP=%.2f, DG=%.1f, SA=%d)\n",
+        std::printf("[Test InBattleGauge] Frame %4d (%5.1fs): P1(HP=%.2f, DG=%.1f, SA=%d, DL=%d), P2(HP=%.2f, DG=%.1f, SA=%d, DL=%d)\n",
                     tel->frame_number, elapsed_sec,
-                    tel->hp_p1, tel->drive_p1, tel->sa_p1,
-                    tel->hp_p2, tel->drive_p2, tel->sa_p2);
+                    tel->hp_p1, tel->drive_p1, tel->sa_p1, tel->drive_low_p1,
+                    tel->hp_p2, tel->drive_p2, tel->sa_p2, tel->drive_low_p2);
         g_output_frame_count++;
     }
 }
@@ -108,8 +110,8 @@ int main(int argc, char* argv[])
     config.on_calib_failure = CALIB_ASK;
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;
-    config.max_frames = 600; // Stop 600 frames (10 sec @ 60fps) after round start
-    config.debug_save_roi = 1; // Enable gauge ROI image saving for debugging
+    config.max_frames = 1200; // Stop 600 frames (10 sec @ 60fps) after round start
+    config.debug_save_roi = 0; // Enable gauge ROI image saving for debugging
 
     ScannerHandle handle = scanner_open(video_path, &config);
     if (!handle)

@@ -71,6 +71,9 @@ extern "C"
         // Burnout state (0/1)
         int burnout_p1, burnout_p2;
 
+        // Drive gauge low (orange/blinking) state (0/1)
+        int drive_low_p1, drive_low_p2;
+
         // Remaining time (seconds)
         int remaining_time_sec;
 

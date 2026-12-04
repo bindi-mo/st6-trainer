@@ -434,14 +434,33 @@ namespace st6
         cv::morphologyEx(p1_gauge_mask, p1_gauge_mask, cv::MORPH_OPEN, kernel);
         cv::morphologyEx(p2_gauge_mask, p2_gauge_mask, cv::MORPH_OPEN, kernel);
 
-        // ステップ 2-4: ブロック単位残量計測 (P1)
-        if (!p1_burnout)
+        // ステップ 2-4: ブロック単位残量計測 (P1) - バーンアウト時でも実行 (DG をリアルタイム取得)
         {
+            // オレンジ色マスクを事前計算 (オレンジゲージ用)
+            cv::Mat p1_orange_mask_pre;
+            cv::inRange(p1_hsv, config_.drive_hsv_min_orange, config_.drive_hsv_max_orange, p1_orange_mask_pre);
+            cv::morphologyEx(p1_orange_mask_pre, p1_orange_mask_pre, cv::MORPH_OPEN, kernel);
+            cv::Mat p1_orange_masked_pre;
+            cv::bitwise_and(p1_orange_mask_pre, p1_inner_mask_all_, p1_orange_masked_pre);
+            int p1_orange_px_pre = cv::countNonZero(p1_orange_masked_pre);
+            double p1_orange_ratio_pre = p1_max_pixels_total_ > 0
+                                             ? static_cast<double>(p1_orange_px_pre) / static_cast<double>(p1_max_pixels_total_)
+                                             : 0.0;
+            bool p1_orange_detected_pre = p1_orange_ratio_pre > 0.3;
+
             out_p1.total_value = 0.0;
             out_p1.filled_blocks = 0;
             for (int i = 0; i < 6; i++)
             {
-                out_p1.blocks[i] = measure_block(p1_hsv, p1_inner_masks_[i], p1_max_pixels_per_block_[i]);
+                if (p1_orange_detected_pre)
+                {
+                    out_p1.blocks[i] = measure_block(p1_hsv, p1_inner_masks_[i], p1_max_pixels_per_block_[i],
+                                                     config_.drive_hsv_min_orange, config_.drive_hsv_max_orange);
+                }
+                else
+                {
+                    out_p1.blocks[i] = measure_block(p1_hsv, p1_inner_masks_[i], p1_max_pixels_per_block_[i]);
+                }
                 out_p1.total_value += out_p1.blocks[i].value;
                 if (out_p1.blocks[i].value > 0.95)
                 {
@@ -451,14 +470,33 @@ namespace st6
             out_p1.total_value = std::clamp(out_p1.total_value, 0.0, 6.0);
         }
 
-        // ステップ 2-4: ブロック単位残量計測 (P2)
-        if (!p2_burnout)
+        // ステップ 2-4: ブロック単位残量計測 (P2) - バーンアウト時でも実行 (DG をリアルタイム取得)
         {
+            // オレンジ色マスクを事前計算 (オレンジゲージ用)
+            cv::Mat p2_orange_mask_pre;
+            cv::inRange(p2_hsv, config_.drive_hsv_min_orange, config_.drive_hsv_max_orange, p2_orange_mask_pre);
+            cv::morphologyEx(p2_orange_mask_pre, p2_orange_mask_pre, cv::MORPH_OPEN, kernel);
+            cv::Mat p2_orange_masked_pre;
+            cv::bitwise_and(p2_orange_mask_pre, p2_inner_mask_all_, p2_orange_masked_pre);
+            int p2_orange_px_pre = cv::countNonZero(p2_orange_masked_pre);
+            double p2_orange_ratio_pre = p2_max_pixels_total_ > 0
+                                             ? static_cast<double>(p2_orange_px_pre) / static_cast<double>(p2_max_pixels_total_)
+                                             : 0.0;
+            bool p2_orange_detected_pre = p2_orange_ratio_pre > 0.3;
+
             out_p2.total_value = 0.0;
             out_p2.filled_blocks = 0;
             for (int i = 0; i < 6; i++)
             {
-                out_p2.blocks[i] = measure_block(p2_hsv, p2_inner_masks_[i], p2_max_pixels_per_block_[i]);
+                if (p2_orange_detected_pre)
+                {
+                    out_p2.blocks[i] = measure_block(p2_hsv, p2_inner_masks_[i], p2_max_pixels_per_block_[i],
+                                                     config_.drive_hsv_min_orange, config_.drive_hsv_max_orange);
+                }
+                else
+                {
+                    out_p2.blocks[i] = measure_block(p2_hsv, p2_inner_masks_[i], p2_max_pixels_per_block_[i]);
+                }
                 out_p2.total_value += out_p2.blocks[i].value;
                 if (out_p2.blocks[i].value > 0.95)
                 {
@@ -468,8 +506,7 @@ namespace st6
             out_p2.total_value = std::clamp(out_p2.total_value, 0.0, 6.0);
         }
 
-        // ステップ 2-5: 時間平滑化 (P1)
-        if (!p1_burnout)
+        // ステップ 2-5: 時間平滑化 (P1) - バーンアウト時でも実行
         {
             for (int i = 0; i < 6; i++)
             {
@@ -492,8 +529,7 @@ namespace st6
             out_p1.total_value = std::clamp(out_p1.total_value, 0.0, 6.0);
         }
 
-        // ステップ 2-5: 時間平滑化 (P2)
-        if (!p2_burnout)
+        // ステップ 2-5: 時間平滑化 (P2) - バーンアウト時でも実行
         {
             for (int i = 0; i < 6; i++)
             {
@@ -514,6 +550,74 @@ namespace st6
             out_p2.total_value = std::accumulate(p2_total_history_.begin(), p2_total_history_.end(), 0.0) /
                                  static_cast<double>(p2_total_history_.size());
             out_p2.total_value = std::clamp(out_p2.total_value, 0.0, 6.0);
+        }
+
+        // ステップ 2-6: ドライブゲージ低下 (オレンジ/点滅) 判定 (P1) - バーンアウト時でも実行
+        {
+            cv::Mat p1_orange_mask;
+            cv::inRange(p1_hsv, config_.drive_hsv_min_orange, config_.drive_hsv_max_orange, p1_orange_mask);
+            cv::morphologyEx(p1_orange_mask, p1_orange_mask, cv::MORPH_OPEN, kernel);
+
+            cv::Mat p1_orange_masked;
+            cv::bitwise_and(p1_orange_mask, p1_inner_mask_all_, p1_orange_masked);
+            int p1_orange_px = cv::countNonZero(p1_orange_masked);
+            double p1_orange_ratio = p1_max_pixels_total_ > 0
+                                         ? static_cast<double>(p1_orange_px) / static_cast<double>(p1_max_pixels_total_)
+                                         : 0.0;
+
+            // 輝度履歴を追加 (点滅検知用)
+            p1_brightness_history_.push_back(p1_frame_brightness);
+            if (static_cast<int>(p1_brightness_history_.size()) > config_.blink_detect_frames)
+            {
+                p1_brightness_history_.pop_front();
+            }
+
+            bool p1_low_blocks = out_p1.filled_blocks <= config_.low_drive_threshold_blocks;
+            bool p1_orange_detected = p1_orange_ratio > 0.3; // 30%以上がオレンジ色
+
+            bool p1_blink = false;
+            if (static_cast<int>(p1_brightness_history_.size()) == config_.blink_detect_frames)
+            {
+                double p1_max_bright = *std::max_element(p1_brightness_history_.begin(), p1_brightness_history_.end());
+                double p1_min_bright = *std::min_element(p1_brightness_history_.begin(), p1_brightness_history_.end());
+                p1_blink = (p1_max_bright - p1_min_bright) > config_.blink_brightness_threshold;
+            }
+
+            out_p1.drive_low = p1_low_blocks && (p1_orange_detected || p1_blink);
+        }
+
+        // ステップ 2-6: ドライブゲージ低下 (オレンジ/点滅) 判定 (P2) - バーンアウト時でも実行
+        {
+            cv::Mat p2_orange_mask;
+            cv::inRange(p2_hsv, config_.drive_hsv_min_orange, config_.drive_hsv_max_orange, p2_orange_mask);
+            cv::morphologyEx(p2_orange_mask, p2_orange_mask, cv::MORPH_OPEN, kernel);
+
+            cv::Mat p2_orange_masked;
+            cv::bitwise_and(p2_orange_mask, p2_inner_mask_all_, p2_orange_masked);
+            int p2_orange_px = cv::countNonZero(p2_orange_masked);
+            double p2_orange_ratio = p2_max_pixels_total_ > 0
+                                         ? static_cast<double>(p2_orange_px) / static_cast<double>(p2_max_pixels_total_)
+                                         : 0.0;
+
+            // 輝度履歴を追加 (点滅検知用)
+            p2_brightness_history_.push_back(p2_frame_brightness);
+            if (static_cast<int>(p2_brightness_history_.size()) > config_.blink_detect_frames)
+            {
+                p2_brightness_history_.pop_front();
+            }
+
+            bool p2_low_blocks = out_p2.filled_blocks <= config_.low_drive_threshold_blocks;
+            bool p2_orange_detected = p2_orange_ratio > 0.3; // 30%以上がオレンジ色
+
+            bool p2_blink = false;
+            if (static_cast<int>(p2_brightness_history_.size()) == config_.blink_detect_frames)
+            {
+                double p2_max_bright = *std::max_element(p2_brightness_history_.begin(), p2_brightness_history_.end());
+                double p2_min_bright = *std::min_element(p2_brightness_history_.begin(), p2_brightness_history_.end());
+                p2_blink = (p2_max_bright - p2_min_bright) > config_.blink_brightness_threshold;
+            }
+
+            out_p2.drive_low = p2_low_blocks && (p2_orange_detected || p2_blink);
         }
     }
 
@@ -555,6 +659,39 @@ namespace st6
 
         return reading;
     }
+
+            BlockReading DriveGaugeDetector::measure_block(const cv::Mat &hsv_roi,
+                                                           const cv::Mat &inner_mask,
+                                                           int max_pixels,
+                                                           const cv::Scalar &hsv_min,
+                                                           const cv::Scalar &hsv_max) const
+            {
+                BlockReading reading{};
+
+                // ゲージ色マスク生成 (指定 HSV 範囲)
+                cv::Mat gauge_mask;
+                cv::inRange(hsv_roi, hsv_min, hsv_max, gauge_mask);
+
+                // ノイズ除去
+                cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
+                cv::morphologyEx(gauge_mask, gauge_mask, cv::MORPH_OPEN, kernel);
+
+                // 内部マスク適用
+                cv::Mat masked;
+                cv::bitwise_and(gauge_mask, inner_mask, masked);
+                int current_pixels = cv::countNonZero(masked);
+
+                // 残量割合
+                double ratio = max_pixels > 0
+                                   ? static_cast<double>(current_pixels) / static_cast<double>(max_pixels)
+                                   : 0.0;
+
+                reading.value = std::clamp(ratio, 0.0, 1.0);
+                reading.confidence = std::min(ratio * 2.0, 1.0);
+                reading.occluded = (current_pixels < config_.occluded_threshold);
+
+                return reading;
+            }
 
     std::vector<cv::Point> DriveGaugeDetector::shrink_contour(const std::vector<cv::Point> &contour,
                                                               int offset_px) const
@@ -695,6 +832,17 @@ namespace st6
         out_p2.value = p2_full_pixels_ > 0
                            ? std::clamp(static_cast<double>(p2_bar_px) / static_cast<double>(p2_full_pixels_), 0.0, 1.0)
                            : 0.0;
+
+        // HP ゲージは増加しないため、前フレーム値より増加していたら前値を返す (誤検出抑制)
+        if (p1_prev_value_ >= 0.0 && out_p1.value > p1_prev_value_)
+            out_p1.value = p1_prev_value_;
+        else
+            p1_prev_value_ = out_p1.value;
+
+        if (p2_prev_value_ >= 0.0 && out_p2.value > p2_prev_value_)
+            out_p2.value = p2_prev_value_;
+        else
+            p2_prev_value_ = out_p2.value;
 
         // 信頼度
         out_p1.confidence = (out_p1.value > 0.0) ? 1.0 : 0.0;

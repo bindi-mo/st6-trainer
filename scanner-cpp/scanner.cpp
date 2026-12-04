@@ -1911,6 +1911,19 @@ extern "C"
                                                               hp_p1_size,
                                                               hp_p2_size);
 
+            // Drive gauge detector (mask-based, Phase 5) - overrides HSV-based drive values
+            DriveGaugeReading dg_p1, dg_p2;
+            if (impl->drive_gauge_detector_initialized && impl->drive_gauge_detector)
+            {
+                impl->drive_gauge_detector->detect(norm_result.normalized_frame,
+                                                   impl->top_y_offset,
+                                                   dg_p1, dg_p2);
+                gauges.drive_p1.value = dg_p1.total_value / 6.0;
+                gauges.drive_p2.value = dg_p2.total_value / 6.0;
+                gauges.drive_low_p1 = dg_p1.drive_low;
+                gauges.drive_low_p2 = dg_p2.drive_low;
+            }
+
             tel->drive_p1 = gauges.drive_p1.value * 6.0;
             tel->sa_p1 = static_cast<int>(std::round(gauges.sa_p1.value * 3.0));
             if (tel->sa_p1 < 0)
@@ -1918,6 +1931,7 @@ extern "C"
             if (tel->sa_p1 > 3)
                 tel->sa_p1 = 3;
             tel->burnout_p1 = gauges.in_burnout_p1 ? 1 : 0;
+            tel->drive_low_p1 = gauges.drive_low_p1 ? 1 : 0;
 
             tel->drive_p2 = gauges.drive_p2.value * 6.0;
             tel->sa_p2 = static_cast<int>(std::round(gauges.sa_p2.value * 3.0));
@@ -1926,15 +1940,18 @@ extern "C"
             if (tel->sa_p2 > 3)
                 tel->sa_p2 = 3;
             tel->burnout_p2 = gauges.in_burnout_p2 ? 1 : 0;
+            tel->drive_low_p2 = gauges.drive_low_p2 ? 1 : 0;
         }
         else
         {
             tel->drive_p1 = 6.0;
             tel->sa_p1 = 3;
             tel->burnout_p1 = 0;
+            tel->drive_low_p1 = 0;
             tel->drive_p2 = 6.0;
             tel->sa_p2 = 3;
             tel->burnout_p2 = 0;
+            tel->drive_low_p2 = 0;
         }
 
         // HP gauge detector (frame-length based, Phase 6) - overrides HSV-based values
