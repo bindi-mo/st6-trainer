@@ -215,6 +215,7 @@ struct ScannerImpl
                     detected_char_p2(""),
                     char_name_match_x_p1(0),
                     char_name_match_x_p2(0),
+                    round_start_frame(0),
                     calibration_frames(0),
                     pending_char_p1(""),
                     pending_char_p2(""),
@@ -920,7 +921,7 @@ struct ScannerImpl
                  << " roi origin=(" << fight_x << "," << fight_y << ")" << endl;
 
             bool found_round_start = false;
-            int round_start_frame = -1;
+            int detected_round_start_frame = -1;
 
             for (int i = 0; i < max_attempts; i++)
             {
@@ -949,7 +950,7 @@ struct ScannerImpl
                 double conf = match_single_template(gray_roi, "fight");
                 if (conf > 0.60)
                 {
-                    round_start_frame = i;
+                    detected_round_start_frame = i;
                     found_round_start = true;
                     cout << "[Scanner] Round start detected at frame " << i
                          << " (logo=fight, conf=" << conf << ")" << endl;
@@ -965,7 +966,7 @@ struct ScannerImpl
             }
 
             // ラウンド開始フレームを first_frame として保存
-            cap.set(CAP_PROP_POS_FRAMES, round_start_frame);
+            cap.set(CAP_PROP_POS_FRAMES, detected_round_start_frame);
             if (!cap.read(frame) || frame.empty())
             {
                 g_last_error = "Failed to read round start frame";
@@ -976,15 +977,15 @@ struct ScannerImpl
             has_first_frame = true;
 
             // 実際のスキャンはラウンド開始フレーム（fight.png検出フレーム）から継続
-            current_frame = round_start_frame;
-            round_start_frame = round_start_frame;  // Store the fight.png detection frame
+            current_frame = detected_round_start_frame;
+            round_start_frame = detected_round_start_frame;  // Store the fight.png detection frame
 
             // ラウンド1開始として状態マシンを初期化（fight.pngは既に検出済み）
             round_index = 1;
-            last_reset_frame = round_start_frame;
+            last_reset_frame = detected_round_start_frame;
             current_round_state = RoundState::IN_BATTLE;
             round_initialized = true;
-            cout << "[Scanner] Round state initialized: IN_BATTLE at frame " << round_start_frame
+            cout << "[Scanner] Round state initialized: IN_BATTLE at frame " << detected_round_start_frame
                  << " (round_index=" << round_index << ")" << endl;
         }
 
@@ -1085,7 +1086,7 @@ extern "C"
              << " roi origin=(" << fight_x << "," << fight_y << ")" << endl;
 
         bool found_round_start = false;
-        int round_start_frame = -1;
+        int detected_round_start_frame = -1;
 
         for (int i = 0; i < max_attempts; i++)
         {
@@ -1114,7 +1115,7 @@ extern "C"
             double conf = impl->match_single_template(gray_roi, "fight");
             if (conf > 0.60)
             {
-                round_start_frame = i;
+                detected_round_start_frame = i;
                 found_round_start = true;
                 cout << "[Scanner] Round start detected at frame " << i
                      << " (logo=fight, conf=" << conf << ")" << endl;
@@ -1130,7 +1131,7 @@ extern "C"
         }
 
         // Seek to fight frame
-        impl->cap.set(CAP_PROP_POS_FRAMES, round_start_frame);
+        impl->cap.set(CAP_PROP_POS_FRAMES, detected_round_start_frame);
         if (!impl->cap.read(frame) || frame.empty())
         {
             g_last_error = "Failed to read round start frame";
@@ -1139,14 +1140,15 @@ extern "C"
 
         impl->first_frame = frame.clone();
         impl->has_first_frame = true;
-        impl->current_frame = round_start_frame;
+        impl->current_frame = detected_round_start_frame;
+        impl->round_start_frame = detected_round_start_frame;  // Store the fight.png detection frame
 
         // Initialize round state
         impl->round_index = 1;
-        impl->last_reset_frame = round_start_frame;
+        impl->last_reset_frame = impl->round_start_frame;
         impl->current_round_state = ScannerImpl::RoundState::WAIT_FIGHT_LOGO;
         impl->round_initialized = true;
-        cout << "[Scanner] Round state initialized: WAIT_FIGHT_LOGO at frame " << round_start_frame
+        cout << "[Scanner] Round state initialized: WAIT_FIGHT_LOGO at frame " << impl->round_start_frame
              << " (round_index=" << impl->round_index << ")" << endl;
 
         return true;

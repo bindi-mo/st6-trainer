@@ -23,6 +23,7 @@ static bool g_hp_valid = true;
 static bool g_drive_valid = true;
 static bool g_sa_valid = true;
 static ScannerHandle g_scanner_handle = nullptr;
+static int g_round1_start_frame = 0;  // Frame number when round 1 starts
 
 static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, const MoveEventNew* mov, void* ctx)
 {
@@ -44,11 +45,15 @@ static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, 
 
     // Output every 60 frames (1 second @ 60fps) for per-frame verification
     if (g_frame_count % 60 == 0) {
-        double elapsed_sec = static_cast<double>(tel->frame_number) / 60.0;
-        std::printf("[Test InBattleGauge] Frame %4d (%5.1fs): P1(HP=%.2f, DG=%.1f, SA=%d, DL=%d), P2(HP=%.2f, DG=%.1f, SA=%d, DL=%d)\n",
-                    tel->frame_number, elapsed_sec,
-                    tel->hp_p1, tel->drive_p1, tel->sa_p1, tel->drive_low_p1,
-                    tel->hp_p2, tel->drive_p2, tel->sa_p2, tel->drive_low_p2);
+        int elapsed_frames = tel->frame_number - g_round1_start_frame;
+        int elapsed_seconds = elapsed_frames / 60;
+        int remaining_time = 99 - elapsed_seconds;
+        if (remaining_time < 0) remaining_time = 0;
+
+        std::printf("[Test] %4dF (%3ds): P1(HP=%.2f, SA=%d, DG=%.1f, BO=%d), P2(HP=%.2f, SA=%d, DG=%.1f, BO=%d)\n",
+                    tel->frame_number, remaining_time,
+                    tel->hp_p1, tel->sa_p1, tel->drive_p1, tel->burnout_p1,
+                    tel->hp_p2, tel->sa_p2, tel->drive_p2, tel->burnout_p2);
         g_output_frame_count++;
     }
 }
