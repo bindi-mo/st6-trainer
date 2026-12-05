@@ -57,7 +57,10 @@ static void on_round_start_cb(int round_index, const CalibrationResult* calib, v
 {
     if (round_index == 1) {
         g_round1_started = true;
-        std::cout << "[Test InBattleGauge] Round 1 started" << std::endl;
+        if (calib) {
+            g_round1_start_frame = calib->round_start_frame;
+        }
+        std::cout << "[Test InBattleGauge] Round 1 started at frame " << g_round1_start_frame << std::endl;
     }
 }
 

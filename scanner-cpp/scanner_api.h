@@ -160,6 +160,7 @@ extern "C"
         int timer_base_y;      // = 47 + timer_adjustment
         int sa_base_y;         // = 987 - sa_adjustment
         int calibration_done;  // 1=complete
+        int round_start_frame; // Frame number when round started (fight.png detected)
     } CalibrationResult;
 
     // Callback type definitions

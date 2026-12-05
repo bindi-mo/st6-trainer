@@ -135,6 +135,7 @@ struct ScannerImpl
     // Frame buffer for calibration
     Mat first_frame;
     bool has_first_frame;
+    int round_start_frame;  // Frame number when fight.png was detected (round start)
 
     // Character name templates (Phase 5)
     vector<CharNameTemplate> char_templates;
