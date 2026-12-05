@@ -2274,12 +2274,12 @@ extern "C"
                     {
                         impl->scan_handlers->on_frame(&tel, &inp, &mov, impl->scan_ctx);
                     }
-
+#ifdef SCANNER_DEBUG
                     if (impl->current_frame % 100 == 0)
                     {
                         cout << "[Scanner] Processing frame " << impl->current_frame << " (round " << impl->round_index << ")" << endl;
                     }
-
+#endif
                     // Check for round end
                     string round_end_logo = impl->detect_round_end_logo(frame);
                     int frames_since_reset = impl->current_frame - impl->last_reset_frame;
