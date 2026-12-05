@@ -977,6 +977,7 @@ struct ScannerImpl
 
             // 実際のスキャンはラウンド開始フレーム（fight.png検出フレーム）から継続
             current_frame = round_start_frame;
+            round_start_frame = round_start_frame;  // Store the fight.png detection frame
 
             // ラウンド1開始として状態マシンを初期化（fight.pngは既に検出済み）
             round_index = 1;
@@ -1640,6 +1641,7 @@ extern "C"
         impl->current_calibration_result.timer_base_y = 47 + impl->current_calibration_result.timer_calibration_adjustment_y;
         impl->current_calibration_result.sa_base_y = 987 - impl->current_calibration_result.sa_calibration_adjustment_y;
         impl->current_calibration_result.calibration_done = 1;
+        impl->current_calibration_result.round_start_frame = impl->round_start_frame;
 
         impl->calibration_done = true;
 
