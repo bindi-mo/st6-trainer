@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <numeric>
 #include <iostream>
+#include <vector>
+#include <cmath>
+#include <stdexcept>
+#include <memory>
 
 using namespace cv;
 using namespace std;
@@ -12,770 +16,433 @@ using namespace std;
 namespace st6
 {
 
-    DriveGaugeDetector::DriveGaugeDetector()
-    {
-        // マスクは未初期化
-        p1_max_pixels_total_ = 0;
-        p2_max_pixels_total_ = 0;
-        for (int i = 0; i < 6; i++)
-        {
-            p1_max_pixels_per_block_[i] = 0;
-            p2_max_pixels_per_block_[i] = 0;
+// DriveGaugeDetectorImpl implementation
+float DriveGaugeDetectorImpl::computePercentile(const cv::Mat& single_channel_float, double percentile) const {
+    std::vector<float> values;
+    values.reserve(single_channel_float.rows * single_channel_float.cols);
+    for (int r = 0; r < single_channel_float.rows; ++r) {
+        const float* row_ptr = single_channel_float.ptr<float>(r);
+        for (int c = 0; c < single_channel_float.cols; ++c) {
+            values.push_back(row_ptr[c]);
+        }
+    }
+    if (values.empty()) return 0.0f;
+
+    size_t idx = static_cast<size_t>((percentile / 100.0) * (values.size() - 1));
+    std::nth_element(values.begin(), values.begin() + idx, values.end());
+    return values[idx];
+}
+
+DriveGaugeDetectorImpl::DriveGaugeDetectorImpl(bool is_1p, int num_blocks)
+    : is_1p_(is_1p),
+      num_blocks_(num_blocks),
+      last_valid_gauge_(static_cast<double>(num_blocks)),
+      last_valid_ratios_(num_blocks, 1.0),
+      last_valid_burnout_(false),
+      burnout_effect_frames_left_(0) {}
+
+GaugeAnalysisResult DriveGaugeDetectorImpl::analyzeGauge(const cv::Mat& roi_bgr, bool debug) {
+    if (roi_bgr.empty()) {
+        throw std::invalid_argument("入力画像が空です。");
+    }
+
+    // 2P側（画面右側）の場合は左右反転して1P側と同じ幾何学レイアウトに統一する
+    cv::Mat working_bgr;
+    if (is_1p_) {
+        working_bgr = roi_bgr;
+    } else {
+        cv::flip(roi_bgr, working_bgr, 1);
+    }
+
+    int h = working_bgr.rows;
+    int w = working_bgr.cols;
+
+    // 1. 色を使わないため最大チャネル輝度（Max(B,G,R)）を抽出
+    cv::Mat luminance(h, w, CV_32F);
+    for (int r = 0; r < h; ++r) {
+        const cv::Vec3b* src_ptr = working_bgr.ptr<cv::Vec3b>(r);
+        float* dst_ptr = luminance.ptr<float>(r);
+        for (int c = 0; c < w; ++c) {
+            uchar max_val = std::max({src_ptr[c][0], src_ptr[c][1], src_ptr[c][2]});
+            dst_ptr[c] = static_cast<float>(max_val);
         }
     }
 
-    DriveGaugeDetector::~DriveGaugeDetector() {}
+    // ノイズ除去のための軽いガウシアンブラー
+    cv::Mat blurred;
+    cv::GaussianBlur(luminance, blurred, cv::Size(3, 3), 0);
 
-    void DriveGaugeDetector::set_config(const DriveGaugeConfig &cfg)
-    {
-        config_ = cfg;
+    // 2. 6つの平行四辺形ROIの幾何学パラメータ定義
+    int margin_x_left = static_cast<int>(w * 0.02);
+    int margin_x_right = static_cast<int>(w * 0.02);
+    double usable_w = static_cast<double>(w - (margin_x_left + margin_x_right));
+
+    double block_step = usable_w / num_blocks_;
+    double gap_ratio = 0.14;
+    double block_w = block_step * (1.0 - gap_ratio);
+
+    int y_top = static_cast<int>(h * 0.32);
+    int y_bottom = static_cast<int>(h * 0.72);
+    int slant_shift = static_cast<int>((y_bottom - y_top) * 0.65);
+
+    cv::Mat debug_img;
+    if (debug) {
+        debug_img = working_bgr.clone();
     }
 
-    bool DriveGaugeDetector::initialize(const std::string &template_pack_path)
-    {
-        // P1 マスター画像読み込み
-        std::string p1_path = template_pack_path + "/anchor/upper_p1_full_drive.png";
-        cv::Mat p1_master = cv::imread(p1_path, cv::IMREAD_GRAYSCALE);
-        if (p1_master.empty())
-        {
-            std::cerr << "[DriveGauge] Failed to load P1 master: " << p1_path << std::endl;
-            return false;
-        }
+    // 3. 全体の輝度パーセンタイル算出
+    float global_max_lum = computePercentile(blurred, 99.0);
+    float global_min_lum = computePercentile(blurred, 10.0);
 
-        // P2 マスター画像読み込み
-        std::string p2_path = template_pack_path + "/anchor/upper_p2_full_drive.png";
-        cv::Mat p2_master = cv::imread(p2_path, cv::IMREAD_GRAYSCALE);
-        if (p2_master.empty())
-        {
-            std::cerr << "[DriveGauge] Failed to load P2 master: " << p2_path << std::endl;
-            return false;
-        }
-
-        // drive gauge empty
-        std::string empty_path = template_pack_path + "/anchor/upper_dg_empty.png";
-        cv::Mat empty_master = cv::imread(empty_path, cv::IMREAD_GRAYSCALE);
-        if (empty_master.empty())
-        {
-            std::cerr << "[DriveGauge] Failed to load EMPTY master: " << empty_path << std::endl;
-            return false;
-        }
-
-        empty_master.size();
-
-        // P1 マスク生成
-        if (!build_masks_from_master(p1_master,
-                                     p1_outer_frame_mask_,
-                                     p1_inner_masks_,
-                                     p1_inner_mask_all_,
-                                     p1_max_pixels_per_block_,
-                                     p1_max_pixels_total_))
-        {
-            std::cerr << "[DriveGauge] Failed to build P1 masks" << std::endl;
-            return false;
-        }
-
-        // P2 マスク生成
-        if (!build_masks_from_master(p2_master,
-                                     p2_outer_frame_mask_,
-                                     p2_inner_masks_,
-                                     p2_inner_mask_all_,
-                                     p2_max_pixels_per_block_,
-                                     p2_max_pixels_total_))
-        {
-            std::cerr << "[DriveGauge] Failed to build P2 masks" << std::endl;
-            return false;
-        }
-
-        std::cout << "[DriveGauge] Initialized: P1 max_pixels_total=" << p1_max_pixels_total_
-                  << " P2 max_pixels_total=" << p2_max_pixels_total_
-                  << " p1_outer_mask_empty=" << p1_outer_frame_mask_.empty()
-                  << " p2_outer_mask_empty=" << p2_outer_frame_mask_.empty() << std::endl;
-
-        // バーンアウト状態を初期化
-        p1_burnout_active_ = false;
-        p1_burnout_frame_counter_ = 0;
-        p1_burnout_gauge_value_ = 0.0;
-        p2_burnout_active_ = false;
-        p2_burnout_frame_counter_ = 0;
-        p2_burnout_gauge_value_ = 0.0;
-
-        return true;
+    // 画面暗転時やコントラストが極端に低い場合はオクルージョン扱いとして前回値を保持
+    if (global_max_lum - global_min_lum < 30.0f) {
+        return {last_valid_gauge_, last_valid_ratios_, last_valid_burnout_, true, debug_img};
     }
 
-    bool DriveGaugeDetector::build_masks_from_master(const cv::Mat &master_image,
-                                                     cv::Mat &outer_frame_mask,
-                                                     cv::Mat inner_masks_[6],
-                                                     cv::Mat &inner_mask_all,
-                                                     int max_pixels_per_block_[6],
-                                                     int &max_pixels_total)
-    {
-        // 二値化
-        cv::Mat binary;
-        cv::threshold(master_image, binary, config_.binarize_threshold, 255, cv::THRESH_BINARY);
+    // 基準となるしきい値
+    float fill_threshold = global_min_lum + (global_max_lum - global_min_lum) * 0.58f;
+    float border_threshold = global_min_lum + (global_max_lum - global_min_lum) * 0.45f;
 
-        // 輪郭抽出
-        std::vector<std::vector<cv::Point>> contours;
-        cv::findContours(binary, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    // --- 0. バーンアウト突入エフェクト中（70フレーム間）のロック処理 ---
+    // エフェクト再生中はゲージ形状が特殊（砕け散る演出など）になるため、
+    // 誤計測を防ぎ、強制的に「バーンアウト中・ゲージ0.0」を出力し続ける
+    if (burnout_effect_frames_left_ > 0) {
+        burnout_effect_frames_left_--;
+        std::vector<double> zero_ratios(num_blocks_, 0.0);
 
-        // 面積フィルタ (ノイズ除去)
-        std::vector<std::vector<cv::Point>> filtered;
-        for (const auto &c : contours)
-        {
-            if (cv::contourArea(c) > config_.min_contour_area)
-            {
-                filtered.push_back(c);
-            }
+        if (debug && !debug_img.empty()) {
+            if (!is_1p_) cv::flip(debug_img, debug_img, 1);
+            std::string msg = "BURNOUT EFFECT (" + std::to_string(burnout_effect_frames_left_) + "F)";
+            cv::putText(debug_img, msg, cv::Point(10, h / 2),
+                        cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
         }
 
-        // 6ブロックであることを確認
-        if (filtered.size() != 6)
-        {
-            std::cerr << "[DriveGauge] Expected 6 blocks, found " << filtered.size() << std::endl;
-            return false;
-        }
-
-        // X座標でソート (左→右)
-        std::sort(filtered.begin(), filtered.end(),
-                  [](const std::vector<cv::Point> &a, const std::vector<cv::Point> &b)
-                  {
-                      return cv::boundingRect(a).x < cv::boundingRect(b).x;
-                  });
-
-        // 外枠マスク生成 (枠線のみ)
-        outer_frame_mask = cv::Mat::zeros(master_image.size(), CV_8UC1);
-        std::vector<std::vector<cv::Point>> all_contours = filtered;
-        cv::drawContours(outer_frame_mask, all_contours, -1, 255, config_.frame_thickness);
-
-        // 内部マスク生成 (ブロック別)
-        inner_mask_all = cv::Mat::zeros(master_image.size(), CV_8UC1);
-        for (int i = 0; i < 6; i++)
-        {
-            // 輪郭を内側にオフセット (枠線分縮小)
-            std::vector<cv::Point> inner_contour = shrink_contour(filtered[i], config_.frame_thickness);
-
-            inner_masks_[i] = cv::Mat::zeros(master_image.size(), CV_8UC1);
-            std::vector<std::vector<cv::Point>> poly{inner_contour};
-            cv::fillPoly(inner_masks_[i], poly, 255);
-
-            // 最大ピクセル数記録
-            max_pixels_per_block_[i] = cv::countNonZero(inner_masks_[i]);
-
-            // 合算マスクに追加
-            inner_mask_all |= inner_masks_[i];
-        }
-
-        max_pixels_total = cv::countNonZero(inner_mask_all);
-
-        return true;
+        last_valid_gauge_ = 0.0;
+        last_valid_ratios_ = zero_ratios;
+        last_valid_burnout_ = true;
+        return {0.0, zero_ratios, true, false, debug_img};
     }
 
-    void DriveGaugeDetector::detect(const cv::Mat &normalized_frame,
-                                    int top_y_offset_px,
-                                    DriveGaugeReading &out_p1,
-                                    DriveGaugeReading &out_p2)
-    {
-        // P1/P2 結果を初期化
-        out_p1 = DriveGaugeReading{};
-        out_p2 = DriveGaugeReading{};
+    // 4. 枠線の可視性チェック（キャラクター重なり・オクルージョン検知）
+    int border_sample_count = 0;
+    int visible_border_count = 0;
+    int y_border_top = std::max(0, static_cast<int>(h * 0.16));
+    int y_border_bottom = std::min(h - 1, static_cast<int>(h * 0.84));
+    int bottom_shift = static_cast<int>((y_border_bottom - y_border_top) * 0.65);
 
-        int p1_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P1;
-        int p2_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2;
-        int drive_y = hud_offset::TIMER_TOP_Y + top_y_offset_px + hud_offset::DRIVE_GAUGE_Y;
-        int drive_w = config_.gauge_width;
-        int drive_h = config_.gauge_height;
+    for (int i = 0; i < num_blocks_; ++i) {
+        double x_start = margin_x_left + i * block_step + (block_step * gap_ratio / 2.0);
+        for (int s = 0; s < 5; ++s) {
+            double ratio = (s + 0.5) / 5.0;
+            int tx = static_cast<int>(x_start + ratio * block_w);
+            int bx = tx + bottom_shift;
 
-        // フレーム境界チェック
-        if (p1_x < 0 || p1_x + drive_w > normalized_frame.cols ||
-            p2_x < 0 || p2_x + drive_w > normalized_frame.cols ||
-            drive_y < 0 || drive_y + drive_h > normalized_frame.rows)
-        {
-            std::cerr << "[DriveGauge] ROI out of bounds: p1_x=" << p1_x
-                      << " p2_x=" << p2_x << " drive_y=" << drive_y << std::endl;
-            return;
-        }
-
-        // ROI 切り出し
-        cv::Mat p1_roi = normalized_frame(cv::Rect(p1_x, drive_y, drive_w, drive_h));
-        cv::Mat p2_roi = normalized_frame(cv::Rect(p2_x, drive_y, drive_w, drive_h));
-
-        // HSV 変換
-        cv::Mat p1_hsv, p2_hsv;
-        cv::cvtColor(p1_roi, p1_hsv, cv::COLOR_BGR2HSV);
-        cv::cvtColor(p2_roi, p2_hsv, cv::COLOR_BGR2HSV);
-
-        // マスクが初期化されていない場合はスキップ
-        if (p1_outer_frame_mask_.empty() || p2_outer_frame_mask_.empty())
-        {
-            std::cerr << "[DriveGauge] Masks not initialized: p1_empty=" << p1_outer_frame_mask_.empty()
-                      << " p2_empty=" << p2_outer_frame_mask_.empty() << std::endl;
-            return;
-        }
-
-        // バーンアウト判定 (P1/P2 別)
-        // 残量が 2 ブロック以下の時のみバーンアウトチェックを行う
-        cv::Mat p1_v, p2_v;
-        cv::extractChannel(p1_hsv, p1_v, 2); // Vチャンネル
-        cv::extractChannel(p2_hsv, p2_v, 2);
-
-        double p1_frame_brightness = cv::mean(p1_v, p1_outer_frame_mask_)[0];
-        double p2_frame_brightness = cv::mean(p2_v, p2_outer_frame_mask_)[0];
-
-        // P1 バーンアウト状態遷移 (1フェーズ: DG_EMPTY位置でバーンアウト色を検出、ゲージはDRIVE_GAUGE位置で増加)
-        bool p1_burnout_detected = false;
-
-        // バーンアウト判定用: DG_EMPTY位置 (upper_dg_empty.png の位置・サイズ 148x55)
-        int p1_empty_x = hud_offset::TIMER_TOP_X - 160;
-        int p1_empty_y = hud_offset::TIMER_TOP_Y + top_y_offset_px + 37;
-        const int empty_w = 148;
-        const int empty_h = 55;
-
-        // バーンアウトゲージ用: DRIVE_GAUGE位置 (ドライブゲージと同じ位置・サイズ 337x22)
-        int p1_gauge_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P1;
-        int p1_gauge_y = hud_offset::TIMER_TOP_Y + top_y_offset_px + hud_offset::DRIVE_GAUGE_Y;
-
-        static int p1_frame_counter = 0;
-        p1_frame_counter++;
-        if (p1_frame_counter >= 1145 && p1_frame_counter <= 1214)
-        {
-            cv::Mat empty_roi = normalized_frame(cv::Rect(p1_empty_x, p1_empty_y, empty_w, empty_h));
-            if (!empty_roi.empty())
-            {
-                std::string filename = "C:/Users/aquab/AppData/Local/Temp/st6-trainer/burnout_debug_p1_frame_" + std::to_string(p1_frame_counter) + ".png";
-                cv::imwrite(filename, empty_roi);
-                std::cout << "[DriveGauge] Saved P1 burnout ROI: " << filename << std::endl;
-
-                // HSV分析
-                cv::Mat hsv_roi;
-                cv::cvtColor(empty_roi, hsv_roi, cv::COLOR_BGR2HSV);
-                cv::Scalar mean_hsv = cv::mean(hsv_roi);
-                std::cout << "[DriveGauge] P1 Frame " << p1_frame_counter << " Mean HSV: H=" << mean_hsv[0]
-                          << " S=" << mean_hsv[1] << " V=" << mean_hsv[2] << std::endl;
-
-                // 黄色/オレンジマスクでのピクセル数
-                cv::Mat yellow_mask;
-                cv::inRange(hsv_roi, cv::Scalar(10, 50, 50), cv::Scalar(40, 255, 255), yellow_mask);
-                int yellow_px = cv::countNonZero(yellow_mask);
-                double yellow_ratio = static_cast<double>(yellow_px) / (empty_roi.cols * empty_roi.rows);
-                std::cout << "[DriveGauge] P1 Frame " << p1_frame_counter << " Yellow ratio (10-40): " << yellow_ratio << std::endl;
-
-                // より広い範囲
-                cv::Mat wide_mask;
-                cv::inRange(hsv_roi, cv::Scalar(5, 30, 30), cv::Scalar(50, 255, 255), wide_mask);
-                int wide_px = cv::countNonZero(wide_mask);
-                double wide_ratio = static_cast<double>(wide_px) / (empty_roi.cols * empty_roi.rows);
-                std::cout << "[DriveGauge] P1 Frame " << p1_frame_counter << " Wide ratio (5-50): " << wide_ratio << std::endl;
-            }
-        }
-
-        if (out_p1.filled_blocks <= config_.low_drive_threshold_blocks)
-        {
-            if (!p1_burnout_active_)
-            {
-                // バーンアウト未検出時: DG_EMPTY位置でバーンアウト色（黄色）を検出
-                double p1_empty_max_val = 0.0;
-                bool p1_empty_match = detect_burnout_color(normalized_frame,
-                                                           p1_empty_x, p1_empty_y, empty_w, empty_h,
-                                                           config_.burnout_template_threshold,
-                                                           p1_empty_max_val);
-                // デバッグ: 黄色比率を出力（2ブロック以下の時のみ）
-                // std::cout << "[DriveGauge] Debug P1 burnout check at frame (top_y=" << top_y_offset_px
-                //          << ") empty_x=" << p1_empty_x << " empty_y=" << p1_empty_y
-                //          << " yellow_ratio=" << p1_empty_max_val << " threshold=" << config_.burnout_template_threshold << std::endl;
-
-                if (p1_empty_match)
-                {
-                    p1_burnout_active_ = true;
-                    p1_burnout_frame_counter_ = 0;
-                    p1_burnout_gauge_value_ = 0.0;
-                    p1_burnout_detected = true;
-                    std::cout << "[DriveGauge] P1 BURNOUT START at frame (top_y=" << top_y_offset_px
-                              << ") empty_x=" << p1_empty_x << " empty_y=" << p1_empty_y << std::endl;
+            if (tx >= 0 && tx < w) {
+                border_sample_count++;
+                if (blurred.at<float>(y_border_top, tx) > border_threshold) {
+                    visible_border_count++;
                 }
             }
-            else
-            {
-                // バーンアウト中: DRIVE_GAUGE位置でテンプレートマッチング（色ベース）を継続し、ゲージ値を増加
-                p1_burnout_frame_counter_++;
-                double p1_gauge_max_val = 0.0;
-                bool p1_gauge_match = match_burnout_template(normalized_frame,
-                                                             p1_gauge_x, p1_gauge_y,
-                                                             config_.burnout_template_threshold,
-                                                             p1_gauge_max_val);
-                if (p1_gauge_match)
-                {
-                    p1_burnout_gauge_value_ += 0.05; // フレームあたり 5% 増加
-                    if (p1_burnout_gauge_value_ >= 1.0)
-                    {
-                        p1_burnout_gauge_value_ = 1.0;
-                        p1_burnout_active_ = false; // 100% でバーンアウト解除
-                        out_p1.total_value = 6.0;   // ドライブゲージ 6 本に回復
-                        out_p1.filled_blocks = 6;
-                        for (int i = 0; i < 6; i++)
-                        {
-                            out_p1.blocks[i].value = 1.0;
-                        }
-                        std::cout << "[DriveGauge] P1 BURNOUT RECOVERED at frame" << std::endl;
-                    }
-                }
-                p1_burnout_detected = true;
-            }
-        }
-        else
-        {
-            // 2 ブロック以上残っている場合はバーンアウト状態をリセット
-            p1_burnout_active_ = false;
-            p1_burnout_frame_counter_ = 0;
-            p1_burnout_gauge_value_ = 0.0;
-        }
-
-        out_p1.burnout = p1_burnout_detected;
-        out_p1.burnout_active = p1_burnout_active_;
-        out_p1.burnout_frame_counter = p1_burnout_frame_counter_;
-        out_p1.burnout_gauge_value = p1_burnout_gauge_value_;
-
-        // P2 バーンアウト状態遷移 (1フェーズ: DG_EMPTY位置でバーンアウト色を検出、ゲージはDRIVE_GAUGE位置で増加)
-        bool p2_burnout_detected = false;
-
-        // バーンアウト判定用: DG_EMPTY位置 (upper_dg_empty.png の位置・サイズ 148x55)
-        int p2_empty_x = hud_offset::TIMER_TOP_X + 109;
-        int p2_empty_y = hud_offset::TIMER_TOP_Y + top_y_offset_px + 27;
-
-        // バーンアウトゲージ用: DRIVE_GAUGE位置 (ドライブゲージと同じ位置・サイズ 337x22)
-        int p2_gauge_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2;
-        int p2_gauge_y = hud_offset::TIMER_TOP_Y + top_y_offset_px + hud_offset::DRIVE_GAUGE_Y;
-
-        if (out_p2.filled_blocks <= config_.low_drive_threshold_blocks)
-        {
-            if (!p2_burnout_active_)
-            {
-                // バーンアウト未検出時: DG_EMPTY位置でバーンアウト色（黄色）を検出
-                double p2_empty_max_val = 0.0;
-                bool p2_empty_match = detect_burnout_color(normalized_frame,
-                                                           p2_empty_x, p2_empty_y, 148, 55,
-                                                           config_.burnout_template_threshold,
-                                                           p2_empty_max_val);
-                // デバッグ: 黄色比率を出力（2ブロック以下の時のみ）
-                // std::cout << "[DriveGauge] Debug P2 burnout check at frame (top_y=" << top_y_offset_px
-                //          << ") empty_x=" << p2_empty_x << " empty_y=" << p2_empty_y
-                //          << " yellow_ratio=" << p2_empty_max_val << " threshold=" << config_.burnout_template_threshold << std::endl;
-
-                if (p2_empty_match)
-                {
-                    p2_burnout_active_ = true;
-                    p2_burnout_frame_counter_ = 0;
-                    p2_burnout_gauge_value_ = 0.0;
-                    p2_burnout_detected = true;
-                    std::cout << "[DriveGauge] P2 BURNOUT START at frame (top_y=" << top_y_offset_px
-                              << ") empty_x=" << p2_empty_x << " empty_y=" << p2_empty_y << std::endl;
+            if (bx >= 0 && bx < w) {
+                border_sample_count++;
+                if (blurred.at<float>(y_border_bottom, bx) > border_threshold) {
+                    visible_border_count++;
                 }
             }
-            else
-            {
-                // バーンアウト中: DRIVE_GAUGE位置でテンプレートマッチング（色ベース）を継続し、ゲージ値を増加
-                p2_burnout_frame_counter_++;
-                double p2_gauge_max_val = 0.0;
-                bool p2_gauge_match = match_burnout_template(normalized_frame,
-                                                             p2_gauge_x, p2_gauge_y,
-                                                             config_.burnout_template_threshold,
-                                                             p2_gauge_max_val);
-                if (p2_gauge_match)
-                {
-                    p2_burnout_gauge_value_ += 0.05; // フレームあたり 5% 増加
-                    if (p2_burnout_gauge_value_ >= 1.0)
-                    {
-                        p2_burnout_gauge_value_ = 1.0;
-                        p2_burnout_active_ = false; // 100% でバーンアウト解除
-                        out_p2.total_value = 6.0;   // ドライブゲージ 6 本に回復
-                        out_p2.filled_blocks = 6;
-                        for (int i = 0; i < 6; i++)
-                        {
-                            out_p2.blocks[i].value = 1.0;
-                        }
-                        std::cout << "[DriveGauge] P2 BURNOUT RECOVERED at frame" << std::endl;
-                    }
-                }
-                p2_burnout_detected = true;
-            }
-        }
-        else
-        {
-            // 2 ブロック以上残っている場合はバーンアウト状態をリセット
-            p2_burnout_active_ = false;
-            p2_burnout_frame_counter_ = 0;
-            p2_burnout_gauge_value_ = 0.0;
-        }
-
-        out_p2.burnout = p2_burnout_detected;
-        out_p2.burnout_active = p2_burnout_active_;
-        out_p2.burnout_frame_counter = p2_burnout_frame_counter_;
-        out_p2.burnout_gauge_value = p2_burnout_gauge_value_;
-
-        // ステップ 2-3: ゲージ色マスク生成
-        cv::Mat p1_gauge_mask, p2_gauge_mask;
-        cv::inRange(p1_hsv, config_.gauge_hsv_min, config_.gauge_hsv_max, p1_gauge_mask);
-        cv::inRange(p2_hsv, config_.gauge_hsv_min, config_.gauge_hsv_max, p2_gauge_mask);
-
-        // ノイズ除去
-        cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-        cv::morphologyEx(p1_gauge_mask, p1_gauge_mask, cv::MORPH_OPEN, kernel);
-        cv::morphologyEx(p2_gauge_mask, p2_gauge_mask, cv::MORPH_OPEN, kernel);
-
-        // ステップ 2-4: ブロック単位残量計測 (P1) - バーンアウト時でも実行 (DG をリアルタイム取得)
-        {
-            // オレンジ色マスクを事前計算 (オレンジゲージ用)
-            cv::Mat p1_orange_mask_pre;
-            cv::inRange(p1_hsv, config_.drive_hsv_min_orange, config_.drive_hsv_max_orange, p1_orange_mask_pre);
-            cv::morphologyEx(p1_orange_mask_pre, p1_orange_mask_pre, cv::MORPH_OPEN, kernel);
-            cv::Mat p1_orange_masked_pre;
-            cv::bitwise_and(p1_orange_mask_pre, p1_inner_mask_all_, p1_orange_masked_pre);
-            int p1_orange_px_pre = cv::countNonZero(p1_orange_masked_pre);
-            double p1_orange_ratio_pre = p1_max_pixels_total_ > 0
-                                             ? static_cast<double>(p1_orange_px_pre) / static_cast<double>(p1_max_pixels_total_)
-                                             : 0.0;
-            bool p1_orange_detected_pre = p1_orange_ratio_pre > 0.3;
-
-            out_p1.total_value = 0.0;
-            out_p1.filled_blocks = 0;
-            for (int i = 0; i < 6; i++)
-            {
-                if (p1_orange_detected_pre)
-                {
-                    out_p1.blocks[i] = measure_block(p1_hsv, p1_inner_masks_[i], p1_max_pixels_per_block_[i],
-                                                     config_.drive_hsv_min_orange, config_.drive_hsv_max_orange);
-                }
-                else
-                {
-                    out_p1.blocks[i] = measure_block(p1_hsv, p1_inner_masks_[i], p1_max_pixels_per_block_[i]);
-                }
-                out_p1.total_value += out_p1.blocks[i].value;
-                if (out_p1.blocks[i].value > 0.95)
-                {
-                    out_p1.filled_blocks++;
-                }
-            }
-            out_p1.total_value = std::clamp(out_p1.total_value, 0.0, 6.0);
-        }
-
-        // ステップ 2-4: ブロック単位残量計測 (P2) - バーンアウト時でも実行 (DG をリアルタイム取得)
-        {
-            // オレンジ色マスクを事前計算 (オレンジゲージ用)
-            cv::Mat p2_orange_mask_pre;
-            cv::inRange(p2_hsv, config_.drive_hsv_min_orange, config_.drive_hsv_max_orange, p2_orange_mask_pre);
-            cv::morphologyEx(p2_orange_mask_pre, p2_orange_mask_pre, cv::MORPH_OPEN, kernel);
-            cv::Mat p2_orange_masked_pre;
-            cv::bitwise_and(p2_orange_mask_pre, p2_inner_mask_all_, p2_orange_masked_pre);
-            int p2_orange_px_pre = cv::countNonZero(p2_orange_masked_pre);
-            double p2_orange_ratio_pre = p2_max_pixels_total_ > 0
-                                             ? static_cast<double>(p2_orange_px_pre) / static_cast<double>(p2_max_pixels_total_)
-                                             : 0.0;
-            bool p2_orange_detected_pre = p2_orange_ratio_pre > 0.3;
-
-            out_p2.total_value = 0.0;
-            out_p2.filled_blocks = 0;
-            for (int i = 0; i < 6; i++)
-            {
-                if (p2_orange_detected_pre)
-                {
-                    out_p2.blocks[i] = measure_block(p2_hsv, p2_inner_masks_[i], p2_max_pixels_per_block_[i],
-                                                     config_.drive_hsv_min_orange, config_.drive_hsv_max_orange);
-                }
-                else
-                {
-                    out_p2.blocks[i] = measure_block(p2_hsv, p2_inner_masks_[i], p2_max_pixels_per_block_[i]);
-                }
-                out_p2.total_value += out_p2.blocks[i].value;
-                if (out_p2.blocks[i].value > 0.95)
-                {
-                    out_p2.filled_blocks++;
-                }
-            }
-            out_p2.total_value = std::clamp(out_p2.total_value, 0.0, 6.0);
-        }
-
-        // ステップ 2-5: 時間平滑化 (P1) - バーンアウト時でも実行
-        {
-            for (int i = 0; i < 6; i++)
-            {
-                p1_history_[i].push_back(out_p1.blocks[i].value);
-                if (static_cast<int>(p1_history_[i].size()) > config_.smoothing_frames)
-                {
-                    p1_history_[i].pop_front();
-                }
-                double avg = std::accumulate(p1_history_[i].begin(), p1_history_[i].end(), 0.0) /
-                             static_cast<double>(p1_history_[i].size());
-                out_p1.blocks[i].value = avg;
-            }
-            p1_total_history_.push_back(out_p1.total_value);
-            if (static_cast<int>(p1_total_history_.size()) > config_.smoothing_frames)
-            {
-                p1_total_history_.pop_front();
-            }
-            out_p1.total_value = std::accumulate(p1_total_history_.begin(), p1_total_history_.end(), 0.0) /
-                                 static_cast<double>(p1_total_history_.size());
-            out_p1.total_value = std::clamp(out_p1.total_value, 0.0, 6.0);
-        }
-
-        // ステップ 2-5: 時間平滑化 (P2) - バーンアウト時でも実行
-        {
-            for (int i = 0; i < 6; i++)
-            {
-                p2_history_[i].push_back(out_p2.blocks[i].value);
-                if (static_cast<int>(p2_history_[i].size()) > config_.smoothing_frames)
-                {
-                    p2_history_[i].pop_front();
-                }
-                double avg = std::accumulate(p2_history_[i].begin(), p2_history_[i].end(), 0.0) /
-                             static_cast<double>(p2_history_[i].size());
-                out_p2.blocks[i].value = avg;
-            }
-            p2_total_history_.push_back(out_p2.total_value);
-            if (static_cast<int>(p2_total_history_.size()) > config_.smoothing_frames)
-            {
-                p2_total_history_.pop_front();
-            }
-            out_p2.total_value = std::accumulate(p2_total_history_.begin(), p2_total_history_.end(), 0.0) /
-                                 static_cast<double>(p2_total_history_.size());
-            out_p2.total_value = std::clamp(out_p2.total_value, 0.0, 6.0);
-        }
-
-        // ステップ 2-6: ドライブゲージ低下 (オレンジ/点滅) 判定 (P1) - バーンアウト時でも実行
-        {
-            cv::Mat p1_orange_mask;
-            cv::inRange(p1_hsv, config_.drive_hsv_min_orange, config_.drive_hsv_max_orange, p1_orange_mask);
-            cv::morphologyEx(p1_orange_mask, p1_orange_mask, cv::MORPH_OPEN, kernel);
-
-            cv::Mat p1_orange_masked;
-            cv::bitwise_and(p1_orange_mask, p1_inner_mask_all_, p1_orange_masked);
-            int p1_orange_px = cv::countNonZero(p1_orange_masked);
-            double p1_orange_ratio = p1_max_pixels_total_ > 0
-                                         ? static_cast<double>(p1_orange_px) / static_cast<double>(p1_max_pixels_total_)
-                                         : 0.0;
-
-            // 輝度履歴を追加 (点滅検知用)
-            p1_brightness_history_.push_back(p1_frame_brightness);
-            if (static_cast<int>(p1_brightness_history_.size()) > config_.blink_detect_frames)
-            {
-                p1_brightness_history_.pop_front();
-            }
-
-            bool p1_low_blocks = out_p1.filled_blocks <= config_.low_drive_threshold_blocks;
-            bool p1_orange_detected = p1_orange_ratio > 0.3; // 30%以上がオレンジ色
-
-            bool p1_blink = false;
-            if (static_cast<int>(p1_brightness_history_.size()) == config_.blink_detect_frames)
-            {
-                double p1_max_bright = *std::max_element(p1_brightness_history_.begin(), p1_brightness_history_.end());
-                double p1_min_bright = *std::min_element(p1_brightness_history_.begin(), p1_brightness_history_.end());
-                p1_blink = (p1_max_bright - p1_min_bright) > config_.blink_brightness_threshold;
-            }
-
-            out_p1.drive_low = p1_low_blocks && (p1_orange_detected || p1_blink);
-        }
-
-        // ステップ 2-6: ドライブゲージ低下 (オレンジ/点滅) 判定 (P2) - バーンアウト時でも実行
-        {
-            cv::Mat p2_orange_mask;
-            cv::inRange(p2_hsv, config_.drive_hsv_min_orange, config_.drive_hsv_max_orange, p2_orange_mask);
-            cv::morphologyEx(p2_orange_mask, p2_orange_mask, cv::MORPH_OPEN, kernel);
-
-            cv::Mat p2_orange_masked;
-            cv::bitwise_and(p2_orange_mask, p2_inner_mask_all_, p2_orange_masked);
-            int p2_orange_px = cv::countNonZero(p2_orange_masked);
-            double p2_orange_ratio = p2_max_pixels_total_ > 0
-                                         ? static_cast<double>(p2_orange_px) / static_cast<double>(p2_max_pixels_total_)
-                                         : 0.0;
-
-            // 輝度履歴を追加 (点滅検知用)
-            p2_brightness_history_.push_back(p2_frame_brightness);
-            if (static_cast<int>(p2_brightness_history_.size()) > config_.blink_detect_frames)
-            {
-                p2_brightness_history_.pop_front();
-            }
-
-            bool p2_low_blocks = out_p2.filled_blocks <= config_.low_drive_threshold_blocks;
-            bool p2_orange_detected = p2_orange_ratio > 0.3; // 30%以上がオレンジ色
-
-            bool p2_blink = false;
-            if (static_cast<int>(p2_brightness_history_.size()) == config_.blink_detect_frames)
-            {
-                double p2_max_bright = *std::max_element(p2_brightness_history_.begin(), p2_brightness_history_.end());
-                double p2_min_bright = *std::min_element(p2_brightness_history_.begin(), p2_brightness_history_.end());
-                p2_blink = (p2_max_bright - p2_min_bright) > config_.blink_brightness_threshold;
-            }
-
-            out_p2.drive_low = p2_low_blocks && (p2_orange_detected || p2_blink);
         }
     }
 
-    bool DriveGaugeDetector::check_burnout(const cv::Mat &hsv_roi, const cv::Mat &outer_frame_mask) const
-    {
-        cv::Mat v_channel;
-        cv::extractChannel(hsv_roi, v_channel, 2);
-        double brightness = cv::mean(v_channel, outer_frame_mask)[0];
-        return brightness < config_.burnout_frame_threshold;
-    }
+    double border_visibility = (border_sample_count > 0)
+        ? static_cast<double>(visible_border_count) / border_sample_count
+        : 0.0;
 
-    // バーンアウト判定用: 色ベース検出 (HSV黄色/オレンジ)
-    bool DriveGaugeDetector::detect_burnout_color(const cv::Mat &frame,
-                                                  int x, int y, int w, int h,
-                                                  double threshold, double &max_val_out) const
-    {
-        // ROI をフレーム境界内にクランプ
-        int x_start = std::max(0, x);
-        int y_start = std::max(0, y);
-        int x_end = std::min(frame.cols, x + w);
-        int y_end = std::min(frame.rows, y + h);
+    // --- ROI全体のエッジ強度（砕け散りエフェクト・文字検知用） ---
+    cv::Mat full_laplacian;
+    cv::Laplacian(blurred, full_laplacian, CV_32F);
+    cv::Scalar mean_full_lap, stddev_full_lap;
+    cv::meanStdDev(full_laplacian, mean_full_lap, stddev_full_lap);
+    double full_edge_stddev = stddev_full_lap[0];
 
-        if (x_start >= x_end || y_start >= y_end)
-            return false;
+    // --- オクルージョン（キャラ重なり）検知 ---
+    // 枠線の65%以上が隠れている場合は「キャラクター等で隠れている」と判定
+    if (border_visibility < 0.65) {
+        // 【バーンアウト突入エフェクトのトリガー判定】
+        // 枠線が崩れて見えない、かつ ROI全体に激しい破片・フラッシュのエッジ（full_edge_stddev > 35.0）が出ており、
+        // かつ直前まで通常状態（非バーンアウト）だった場合は「バーンアウト突入瞬間」とみなす
+        if (!last_valid_burnout_ && full_edge_stddev > 35.0 && global_max_lum > 200.0f) {
+            burnout_effect_frames_left_ = BURNOUT_EFFECT_DURATION - 1;
+            std::vector<double> zero_ratios(num_blocks_, 0.0);
 
-        cv::Mat roi = frame(cv::Rect(x_start, y_start, x_end - x_start, y_end - y_start));
-        if (roi.empty() || roi.cols < w || roi.rows < h)
-            return false;
+            if (debug && !debug_img.empty()) {
+                if (!is_1p_) cv::flip(debug_img, debug_img, 1);
+                cv::putText(debug_img, "BURNOUT TRIGGERED (70F)", cv::Point(10, h / 2),
+                            cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+            }
 
-        // HSV 変換して黄色/オレンジを検出 (バーンアウト演出の色)
-        cv::Mat hsv_roi;
-        cv::cvtColor(roi, hsv_roi, cv::COLOR_BGR2HSV);
-
-        // 黄色/オレンジの HSV 範囲 (OpenCV: H 0-179, S 0-255, V 0-255) - 範囲を広げる
-        cv::Mat yellow_mask;
-        cv::inRange(hsv_roi, cv::Scalar(10, 50, 50), cv::Scalar(40, 255, 255), yellow_mask);
-
-        // 黄色ピクセルの割合を計算
-        int total_pixels = roi.cols * roi.rows;
-        int yellow_pixels = cv::countNonZero(yellow_mask);
-        double yellow_ratio = total_pixels > 0 ? static_cast<double>(yellow_pixels) / static_cast<double>(total_pixels) : 0.0;
-
-        max_val_out = yellow_ratio;
-        return yellow_ratio >= threshold;
-    }
-
-    // バーンアウトゲージ用: テンプレートマッチング (既存の match_burnout_template を流用)
-    bool DriveGaugeDetector::match_burnout_template(const cv::Mat &frame,
-                                                    int x, int y, double threshold, double &max_val_out) const
-    {
-        int tmpl_w = config_.gauge_width;
-        int tmpl_h = config_.gauge_height;
-
-        // ROI をフレーム境界内にクランプ
-        int x_start = std::max(0, x);
-        int y_start = std::max(0, y);
-        int x_end = std::min(frame.cols, x + tmpl_w);
-        int y_end = std::min(frame.rows, y + tmpl_h);
-
-        if (x_start >= x_end || y_start >= y_end)
-            return false;
-
-        cv::Mat roi = frame(cv::Rect(x_start, y_start, x_end - x_start, y_end - y_start));
-        if (roi.empty() || roi.cols < tmpl_w || roi.rows < tmpl_h)
-            return false;
-
-        // HSV 変換して黄色/オレンジを検出 (テンプレートマッチングの代替として色ベースで判定)
-        cv::Mat hsv_roi;
-        cv::cvtColor(roi, hsv_roi, cv::COLOR_BGR2HSV);
-
-        // 黄色/オレンジの HSV 範囲 (OpenCV: H 0-179, S 0-255, V 0-255) - 範囲を広げる
-        cv::Mat yellow_mask;
-        cv::inRange(hsv_roi, cv::Scalar(10, 50, 50), cv::Scalar(40, 255, 255), yellow_mask);
-
-        // 黄色ピクセルの割合を計算
-        int total_pixels = roi.cols * roi.rows;
-        int yellow_pixels = cv::countNonZero(yellow_mask);
-        double yellow_ratio = total_pixels > 0 ? static_cast<double>(yellow_pixels) / static_cast<double>(total_pixels) : 0.0;
-
-        max_val_out = yellow_ratio;
-        return yellow_ratio >= threshold;
-    }
-
-    BlockReading DriveGaugeDetector::measure_block(const cv::Mat &hsv_roi,
-                                                   const cv::Mat &inner_mask,
-                                                   int max_pixels) const
-    {
-        BlockReading reading{};
-
-        // ゲージ色マスク生成
-        cv::Mat gauge_mask;
-        cv::inRange(hsv_roi, config_.gauge_hsv_min, config_.gauge_hsv_max, gauge_mask);
-
-        // ノイズ除去
-        cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-        cv::morphologyEx(gauge_mask, gauge_mask, cv::MORPH_OPEN, kernel);
-
-        // 内部マスク適用
-        cv::Mat masked;
-        cv::bitwise_and(gauge_mask, inner_mask, masked);
-        int current_pixels = cv::countNonZero(masked);
-
-        // 残量割合
-        double ratio = max_pixels > 0
-                           ? static_cast<double>(current_pixels) / static_cast<double>(max_pixels)
-                           : 0.0;
-
-        reading.value = std::clamp(ratio, 0.0, 1.0);
-        reading.confidence = std::min(ratio * 2.0, 1.0);
-        reading.occluded = (current_pixels < config_.occluded_threshold);
-
-        return reading;
-    }
-
-    BlockReading DriveGaugeDetector::measure_block(const cv::Mat &hsv_roi,
-                                                   const cv::Mat &inner_mask,
-                                                   int max_pixels,
-                                                   const cv::Scalar &hsv_min,
-                                                   const cv::Scalar &hsv_max) const
-    {
-        BlockReading reading{};
-
-        // ゲージ色マスク生成 (指定 HSV 範囲)
-        cv::Mat gauge_mask;
-        cv::inRange(hsv_roi, hsv_min, hsv_max, gauge_mask);
-
-        // ノイズ除去
-        cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-        cv::morphologyEx(gauge_mask, gauge_mask, cv::MORPH_OPEN, kernel);
-
-        // 内部マスク適用
-        cv::Mat masked;
-        cv::bitwise_and(gauge_mask, inner_mask, masked);
-        int current_pixels = cv::countNonZero(masked);
-
-        // 残量割合
-        double ratio = max_pixels > 0
-                           ? static_cast<double>(current_pixels) / static_cast<double>(max_pixels)
-                           : 0.0;
-
-        reading.value = std::clamp(ratio, 0.0, 1.0);
-        reading.confidence = std::min(ratio * 2.0, 1.0);
-        reading.occluded = (current_pixels < config_.occluded_threshold);
-
-        return reading;
-    }
-
-    std::vector<cv::Point> DriveGaugeDetector::shrink_contour(const std::vector<cv::Point> &contour,
-                                                              int offset_px) const
-    {
-        // 輪郭の外接矩形を取得
-        cv::Rect rect = cv::boundingRect(contour);
-
-        // 内側にオフセット (枠線分縮小)
-        int shrink = offset_px;
-        cv::Rect inner_rect(rect.x + shrink, rect.y + shrink,
-                            rect.width - 2 * shrink, rect.height - 2 * shrink);
-
-        // 有効範囲チェック
-        if (inner_rect.width <= 0 || inner_rect.height <= 0)
-        {
-            return contour; // 縮小不可の場合は元の輪郭を返す
+            last_valid_gauge_ = 0.0;
+            last_valid_ratios_ = zero_ratios;
+            last_valid_burnout_ = true;
+            return {0.0, zero_ratios, true, false, debug_img};
         }
 
-        // 内接矩形の4頂点を返す (簡易的な内側オフセット)
-        std::vector<cv::Point> inner_contour;
-        inner_contour.push_back(cv::Point(inner_rect.x, inner_rect.y));
-        inner_contour.push_back(cv::Point(inner_rect.x + inner_rect.width, inner_rect.y));
-        inner_contour.push_back(cv::Point(inner_rect.x + inner_rect.width, inner_rect.y + inner_rect.height));
-        inner_contour.push_back(cv::Point(inner_rect.x, inner_rect.y + inner_rect.height));
-
-        return inner_contour;
+        if (debug && !debug_img.empty()) {
+            if (!is_1p_) cv::flip(debug_img, debug_img, 1);
+            cv::putText(debug_img, "OCCLUDED (HOLD)", cv::Point(10, h / 2),
+                        cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+        }
+        // 誤検知を防ぐため、隠れる直前の有効なゲージ量とバーンアウト状態をそのまま返す
+        return {last_valid_gauge_, last_valid_ratios_, last_valid_burnout_, true, debug_img};
     }
+
+    // --- バーンアウト（Burnout）検知 ---
+    // 1. ブロック間の「隙間（Gap）」の輝度チェック
+    //    通常時は5箇所の隙間が暗いが、バーンアウト中は1本の回復バーに繋がるため隙間も明るく発光する
+    int lit_gaps = 0;
+    int total_gaps = num_blocks_ - 1;
+    for (int g = 0; g < total_gaps; ++g) {
+        double gap_center_top = margin_x_left + (g + 1) * block_step;
+        double gap_sum = 0.0;
+        int gap_pixels = 0;
+
+        for (int y = y_top; y < y_bottom; ++y) {
+            double y_progress = static_cast<double>(y - y_top) / std::max(1, y_bottom - y_top);
+            int gx = static_cast<int>(gap_center_top + y_progress * slant_shift);
+            if (gx >= 0 && gx < w) {
+                gap_sum += blurred.at<float>(y, gx);
+                gap_pixels++;
+            }
+        }
+
+        if (gap_pixels > 0 && (gap_sum / gap_pixels) > fill_threshold) {
+            lit_gaps++;
+        }
+    }
+
+    // 2. 中央付近（「BURNOUT」文字・エフェクト領域）のエッジ強度（ラプラシアン分散）チェック
+    int center_x = static_cast<int>(w * 0.30);
+    int center_w = static_cast<int>(w * 0.40);
+    cv::Rect center_roi(center_x, y_top, std::max(1, center_w), std::max(1, y_bottom - y_top));
+    cv::Mat laplacian;
+    cv::Laplacian(blurred(center_roi), laplacian, CV_32F);
+    cv::Scalar mean_lap, stddev_lap;
+    cv::meanStdDev(laplacian, mean_lap, stddev_lap);
+    double edge_stddev = stddev_lap[0];
+
+    // 隙間が1箇所以上発光して繋がっている、または「BURNOUT」文字による高周波エッジが強く出ている場合
+    bool is_burnout = (lit_gaps >= 1) || (edge_stddev > 22.0);
+
+    // 5. 各ブロックの平行四辺形スキャンによる充填率計算
+    std::vector<double> block_ratios;
+    block_ratios.reserve(num_blocks_);
+
+    for (int i = 0; i < num_blocks_; ++i) {
+        double x_start_top = margin_x_left + i * block_step + (block_step * gap_ratio / 2.0);
+        double x_end_top = x_start_top + block_w;
+
+        int horizontal_samples = 20;
+        int filled_columns = 0;
+
+        for (int col = 0; col < horizontal_samples; ++col) {
+            double col_ratio = (col + 0.5) / horizontal_samples;
+            double col_sum = 0.0;
+            int col_count = 0;
+
+            for (int y = y_top; y < y_bottom; ++y) {
+                double y_progress = static_cast<double>(y - y_top) / std::max(1, y_bottom - y_top);
+                double current_shift = y_progress * slant_shift;
+
+                int sample_x = static_cast<int>(x_start_top + col_ratio * block_w + current_shift);
+                if (sample_x >= 0 && sample_x < w) {
+                    col_sum += blurred.at<float>(y, sample_x);
+                    col_count++;
+                }
+            }
+
+            if (col_count > 0 && (col_sum / col_count) > fill_threshold) {
+                filled_columns++;
+            }
+        }
+
+        double ratio = static_cast<double>(filled_columns) / horizontal_samples;
+        if (ratio < 0.08) ratio = 0.0;
+        else if (ratio > 0.92) ratio = 1.0;
+
+        ratio = std::round(ratio * 100.0) / 100.0;
+        block_ratios.push_back(ratio);
+
+        if (debug && !debug_img.empty()) {
+            std::vector<cv::Point> pts = {
+                cv::Point(static_cast<int>(x_start_top), y_top),
+                cv::Point(static_cast<int>(x_end_top), y_top),
+                cv::Point(static_cast<int>(x_end_top + slant_shift), y_bottom),
+                cv::Point(static_cast<int>(x_start_top + slant_shift), y_bottom)
+            };
+            int thickness = (ratio > 0.5) ? 2 : 1;
+            cv::polylines(debug_img, pts, true, cv::Scalar(255, 255, 255), thickness);
+        }
+    }
+
+    // 反転済み座標系では常に右端が中央側（1本目）となるため、右から左の順に並び替える
+    std::vector<double> ordered_ratios = block_ratios;
+    std::reverse(ordered_ratios.begin(), ordered_ratios.end());
+
+    // デバッグ表示時は元の2Pの向きに戻す
+    if (debug && !debug_img.empty() && !is_1p_) {
+        cv::flip(debug_img, debug_img, 1);
+    }
+
+    double total_gauge = std::accumulate(ordered_ratios.begin(), ordered_ratios.end(), 0.0);
+    total_gauge = std::round(total_gauge * 100.0) / 100.0;
+
+    // 満タン（5.95以上）に到達していればバーンアウトは解除されているためガード
+    if (total_gauge >= 5.95) {
+        is_burnout = false;
+    }
+
+    if (debug && !debug_img.empty() && is_burnout) {
+        cv::putText(debug_img, "BURNOUT", cv::Point(10, 14),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+    }
+
+    // 正常に計測できたため、直前有効値キャッシュを更新
+    last_valid_gauge_ = total_gauge;
+    last_valid_ratios_ = ordered_ratios;
+    last_valid_burnout_ = is_burnout;
+
+    return {total_gauge, ordered_ratios, is_burnout, false, debug_img};
+}
+
+void DriveGaugeDetectorImpl::resetCache(double initial_gauge) {
+    last_valid_gauge_ = initial_gauge;
+    last_valid_ratios_.assign(num_blocks_, initial_gauge / num_blocks_);
+    last_valid_burnout_ = false;
+    burnout_effect_frames_left_ = 0;
+}
+
+// ============================================================================
+// DriveGaugeDetector - Public Interface (adapted to use new algorithm)
+// ============================================================================
+
+DriveGaugeDetector::DriveGaugeDetector()
+    : p1_detector_(std::make_unique<DriveGaugeDetectorImpl>(true, 6)),
+      p2_detector_(std::make_unique<DriveGaugeDetectorImpl>(false, 6))
+{
+    // Initialize config with defaults
+    config_ = DriveGaugeConfig{};
+}
+
+DriveGaugeDetector::~DriveGaugeDetector() = default;
+
+void DriveGaugeDetector::set_config(const DriveGaugeConfig &cfg)
+{
+    config_ = cfg;
+}
+
+bool DriveGaugeDetector::initialize(const std::string &template_pack_path)
+{
+    // Verify template directory exists (for compatibility with other modules)
+    // The new algorithm does NOT use template images - it uses geometric parameters
+    std::string p1_path = template_pack_path + "/anchor/upper_p1_full_drive.png";
+    std::string p2_path = template_pack_path + "/anchor/upper_p2_full_drive.png";
+    std::string empty_path = template_pack_path + "/anchor/upper_dg_empty.png";
+
+    cv::Mat p1_master = cv::imread(p1_path, cv::IMREAD_COLOR);
+    cv::Mat p2_master = cv::imread(p2_path, cv::IMREAD_COLOR);
+    cv::Mat empty_master = cv::imread(empty_path, cv::IMREAD_COLOR);
+
+    if (p1_master.empty() || p2_master.empty() || empty_master.empty()) {
+        std::cerr << "[DriveGauge] Warning: Template images not found at " << template_pack_path << "/anchor/" << std::endl;
+        std::cerr << "[DriveGauge] New algorithm uses geometric parameters, templates not required for detection" << std::endl;
+    }
+
+    // Update config with actual template dimensions if available
+    if (!p1_master.empty()) {
+        config_.gauge_width = p1_master.cols;
+        config_.gauge_height = p1_master.rows;
+    }
+
+    // Reset detectors to initial state (full gauge)
+    p1_detector_->resetCache(6.0);
+    p2_detector_->resetCache(6.0);
+
+    std::cout << "[DriveGauge] Initialized with new luminance-based algorithm: "
+              << "gauge_size=" << config_.gauge_width << "x" << config_.gauge_height << std::endl;
+
+    return true;
+}
+
+void DriveGaugeDetector::detect(const cv::Mat &normalized_frame,
+                                int top_y_offset_px,
+                                DriveGaugeReading &out_p1,
+                                DriveGaugeReading &out_p2)
+{
+    // Initialize output
+    out_p1 = DriveGaugeReading{};
+    out_p2 = DriveGaugeReading{};
+
+    int p1_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P1;
+    int p2_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2;
+    int drive_y = hud_offset::TIMER_TOP_Y + top_y_offset_px + hud_offset::DRIVE_GAUGE_Y;
+    int drive_w = config_.gauge_width;
+    int drive_h = config_.gauge_height;
+
+    // Frame boundary check
+    if (p1_x < 0 || p1_x + drive_w > normalized_frame.cols ||
+        p2_x < 0 || p2_x + drive_w > normalized_frame.cols ||
+        drive_y < 0 || drive_y + drive_h > normalized_frame.rows)
+    {
+        std::cerr << "[DriveGauge] ROI out of bounds: p1_x=" << p1_x
+                  << " p2_x=" << p2_x << " drive_y=" << drive_y << std::endl;
+        return;
+    }
+
+    // Extract ROIs
+    cv::Mat p1_roi = normalized_frame(cv::Rect(p1_x, drive_y, drive_w, drive_h));
+    cv::Mat p2_roi = normalized_frame(cv::Rect(p2_x, drive_y, drive_w, drive_h));
+
+    // Analyze using new algorithm (debug = false for production)
+    bool debug = false;
+    GaugeAnalysisResult p1_result = p1_detector_->analyzeGauge(p1_roi, debug);
+    GaugeAnalysisResult p2_result = p2_detector_->analyzeGauge(p2_roi, debug);
+
+    // Convert to DriveGaugeReading format
+    // Block order: block_ratios[0] = block 1 (center-most), block_ratios[5] = block 6 (outer-most)
+    for (int i = 0; i < 6; i++) {
+        out_p1.blocks[i].value = (i < (int)p1_result.block_ratios.size()) ? p1_result.block_ratios[i] : 0.0;
+        out_p1.blocks[i].confidence = out_p1.blocks[i].value > 0.0 ? 1.0 : 0.0;
+        out_p1.blocks[i].occluded = p1_result.is_occluded;
+
+        out_p2.blocks[i].value = (i < (int)p2_result.block_ratios.size()) ? p2_result.block_ratios[i] : 0.0;
+        out_p2.blocks[i].confidence = out_p2.blocks[i].value > 0.0 ? 1.0 : 0.0;
+        out_p2.blocks[i].occluded = p2_result.is_occluded;
+    }
+
+    out_p1.total_value = p1_result.total_gauge;
+    out_p1.filled_blocks = 0;
+    for (int i = 0; i < 6; i++) {
+        if (out_p1.blocks[i].value > 0.95) out_p1.filled_blocks++;
+    }
+
+    out_p2.total_value = p2_result.total_gauge;
+    out_p2.filled_blocks = 0;
+    for (int i = 0; i < 6; i++) {
+        if (out_p2.blocks[i].value > 0.95) out_p2.filled_blocks++;
+    }
+
+    // Burnout status
+    out_p1.burnout = p1_result.is_burnout;
+    out_p1.burnout_active = p1_result.is_burnout;
+    out_p1.burnout_frame_counter = p1_result.is_burnout ? 1 : 0;
+    out_p1.burnout_gauge_value = p1_result.is_burnout ? 0.0 : out_p1.total_value / 6.0;
+
+    out_p2.burnout = p2_result.is_burnout;
+    out_p2.burnout_active = p2_result.is_burnout;
+    out_p2.burnout_frame_counter = p2_result.is_burnout ? 1 : 0;
+    out_p2.burnout_gauge_value = p2_result.is_burnout ? 0.0 : out_p2.total_value / 6.0;
+
+    // Drive low detection (2 blocks or less)
+    out_p1.drive_low = (out_p1.filled_blocks <= config_.low_drive_threshold_blocks);
+    out_p2.drive_low = (out_p2.filled_blocks <= config_.low_drive_threshold_blocks);
+}
 
 } // namespace st6

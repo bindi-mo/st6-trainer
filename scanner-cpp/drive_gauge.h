@@ -91,104 +91,70 @@ namespace st6
         double burnout_template_threshold = 0.30;
     };
 
-    // ドライブゲージ検出器 (マスクベース、6ブロック)
-    class DriveGaugeDetector
-    {
-    public:
-        DriveGaugeDetector();
-        ~DriveGaugeDetector();
+// Internal structure for the new algorithm's analysis result
+struct GaugeAnalysisResult {
+    double total_gauge;
+    std::vector<double> block_ratios;
+    bool is_burnout;
+    bool is_occluded;
+    cv::Mat debug_img;
+};
 
-        // テンプレートパックから P1/P2 マスター画像を読み込み、マスク生成
-        bool initialize(const std::string &template_pack_path);
+// New algorithm implementation - color-independent luminance-based detection
+class DriveGaugeDetectorImpl {
+private:
+    bool is_1p_;
+    int num_blocks_;
+    double last_valid_gauge_;
+    std::vector<double> last_valid_ratios_;
+    bool last_valid_burnout_;
+    int burnout_effect_frames_left_;
+    static constexpr int BURNOUT_EFFECT_DURATION = 70;
 
-        // 正規化フレームからドライブゲージを検出 (P1/P2 同時)
-        // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標 (TIMER_TOP_Yからのオフセット)
-        void detect(const cv::Mat &normalized_frame,
-                    int top_y_offset_px,
-                    DriveGaugeReading &out_p1,
-                    DriveGaugeReading &out_p2);
+    // Percentile calculation helper
+    float computePercentile(const cv::Mat& single_channel_float, double percentile) const;
 
-        // 設定を適用
-        void set_config(const DriveGaugeConfig &cfg);
+public:
+    DriveGaugeDetectorImpl(bool is_1p = true, int num_blocks = 6);
+    GaugeAnalysisResult analyzeGauge(const cv::Mat& roi_bgr, bool debug = false);
+    void resetCache(double initial_gauge = 6.0);
+};
 
-        // 設定を取得 (外部からの上書き用)
-        DriveGaugeConfig &config() { return config_; }
-        const DriveGaugeConfig &config() const { return config_; }
+// ドライブゲージ検出器 (マスクベース、6ブロック)
+class DriveGaugeDetector
+{
+public:
+    DriveGaugeDetector();
+    ~DriveGaugeDetector();
 
-        // テンプレート画像のサイズを取得
-        int get_gauge_width() const { return config_.gauge_width; }
-        int get_gauge_height() const { return config_.gauge_height; }
+    // テンプレートパックから P1/P2 マスター画像を読み込み、マスク生成
+    bool initialize(const std::string &template_pack_path);
 
-    private:
-        // P1/P2 別々のマスク保持
-        cv::Mat p1_outer_frame_mask_;    // P1 外枠マスク
-        cv::Mat p1_inner_masks_[6];      // P1 内部マスク (ブロック別)
-        cv::Mat p1_inner_mask_all_;      // P1 内部マスク (全ブロック合算)
-        int p1_max_pixels_per_block_[6]; // P1 ブロック別最大ピクセル数
-        int p1_max_pixels_total_;        // P1 全ブロック合計最大ピクセル数
+    // 正規化フレームからドライブゲージを検出 (P1/P2 同時)
+    // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標 (TIMER_TOP_Yからのオフセット)
+    void detect(const cv::Mat &normalized_frame,
+                int top_y_offset_px,
+                DriveGaugeReading &out_p1,
+                DriveGaugeReading &out_p2);
 
-        cv::Mat p2_outer_frame_mask_;    // P2 外枠マスク
-        cv::Mat p2_inner_masks_[6];      // P2 内部マスク (ブロック別)
-        cv::Mat p2_inner_mask_all_;      // P2 内部マスク (全ブロック合算)
-        int p2_max_pixels_per_block_[6]; // P2 ブロック別最大ピクセル数
-        int p2_max_pixels_total_;        // P2 全ブロック合計最大ピクセル数
+    // 設定を適用
+    void set_config(const DriveGaugeConfig &cfg);
 
-        DriveGaugeConfig config_;
+    // 設定を取得 (外部からの上書き用)
+    DriveGaugeConfig &config() { return config_; }
+    const DriveGaugeConfig &config() const { return config_; }
 
-        // マスク生成 (初期化時1回・P1/P2別)
-        bool build_masks_from_master(const cv::Mat &master_image,
-                                     cv::Mat &outer_frame_mask,
-                                     cv::Mat inner_masks_[6],
-                                     cv::Mat &inner_mask_all,
-                                     int max_pixels_per_block_[6],
-                                     int &max_pixels_total);
+    // テンプレート画像のサイズを取得
+    int get_gauge_width() const { return config_.gauge_width; }
+    int get_gauge_height() const { return config_.gauge_height; }
 
-        // バーンアウト判定
-        bool check_burnout(const cv::Mat &hsv_roi, const cv::Mat &outer_frame_mask) const;
+private:
+    // New algorithm implementation (color-independent luminance-based)
+    std::unique_ptr<DriveGaugeDetectorImpl> p1_detector_;
+    std::unique_ptr<DriveGaugeDetectorImpl> p2_detector_;
 
-        // ブロック単位残量計測
-        BlockReading measure_block(const cv::Mat &hsv_roi,
-                                   const cv::Mat &inner_mask,
-                                   int max_pixels) const;
-
-        // ブロック単位残量計測 (HSV 範囲指定版、オレンジ色ゲージ用)
-        BlockReading measure_block(const cv::Mat &hsv_roi,
-                                   const cv::Mat &inner_mask,
-                                   int max_pixels,
-                                   const cv::Scalar &hsv_min,
-                                   const cv::Scalar &hsv_max) const;
-
-        // 輪郭を内側にオフセット (枠線分縮小)
-        std::vector<cv::Point> shrink_contour(const std::vector<cv::Point> &contour,
-                                              int offset_px) const;
-
-        // 時間平滑化用バッファ (P1/P2別)
-        std::array<std::deque<double>, 6> p1_history_;
-        std::array<std::deque<double>, 6> p2_history_;
-        std::deque<double> p1_total_history_;
-        std::deque<double> p2_total_history_;
-
-        // 点滅検知用輝度履歴 (P1/P2別)
-        std::deque<double> p1_brightness_history_;
-        std::deque<double> p2_brightness_history_;
-
-        // バーンアウト判定: 色ベース検出 (HSV黄色、DG_EMPTY位置・サイズ)
-        bool detect_burnout_color(const cv::Mat &frame,
-                                  int x, int y, int w, int h,
-                                  double threshold, double &max_val_out) const;
-
-        // バーンアウトゲージ継続判定: テンプレートマッチング (色ベース、DRIVE_GAUGE位置・サイズ)
-        bool match_burnout_template(const cv::Mat &frame,
-                                    int x, int y, double threshold, double &max_val_out) const;
-
-        // バーンアウト状態管理 (P1/P2別)
-        bool p1_burnout_active_;
-        int p1_burnout_frame_counter_;
-        double p1_burnout_gauge_value_;
-        bool p2_burnout_active_;
-        int p2_burnout_frame_counter_;
-        double p2_burnout_gauge_value_;
-    };
+    DriveGaugeConfig config_;
+};
 
 } // namespace st6
 

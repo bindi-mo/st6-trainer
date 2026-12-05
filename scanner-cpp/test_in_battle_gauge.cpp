@@ -40,10 +40,11 @@ static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, 
     if (tel->drive_p2 < 0.0 || tel->drive_p2 > 6.0) g_drive_valid = false;
     if (tel->sa_p1 < 0 || tel->sa_p1 > 3) g_sa_valid = false;
     if (tel->sa_p2 < 0 || tel->sa_p2 > 3) g_sa_valid = false;
-    if (tel->drive_low_p1 < 0 || tel->drive_low_p1 > 1) g_drive_valid = false;
-    if (tel->drive_low_p2 < 0 || tel->drive_low_p2 > 1) g_drive_valid = false;
+    if (tel->burnout_p1 < 0 || tel->burnout_p1 > 1) g_drive_valid = false;
+    if (tel->burnout_p2 < 0 || tel->burnout_p2 > 1) g_drive_valid = false;
 
     // Output every 60 frames (1 second @ 60fps) for per-frame verification
+    // Calculate remaining time based on round start frame (timer starts at 99)
     if (g_frame_count % 60 == 0) {
         int elapsed_frames = tel->frame_number - g_round1_start_frame;
         int elapsed_seconds = elapsed_frames / 60;
@@ -65,7 +66,7 @@ static void on_round_start_cb(int round_index, const CalibrationResult* calib, v
         if (calib) {
             g_round1_start_frame = calib->round_start_frame;
         }
-        std::cout << "[Test InBattleGauge] Round 1 started at frame " << g_round1_start_frame << std::endl;
+        std::cout << "[Test] Round 1 started at frame " << g_round1_start_frame << std::endl;
     }
 }
 
@@ -73,18 +74,18 @@ static void on_round_end_cb(int round_index, const RoundResult* result, void* ct
 {
     if (round_index == 1 && g_round1_started) {
         g_round1_ended = true;
-        std::cout << "[Test InBattleGauge] Round 1 ended: winner=P" << result->winner << std::endl;
+        std::cout << "[Test] Round 1 ended: winner=P" << result->winner << std::endl;
     }
 }
 
 static void on_match_end_cb(const MatchResult* result, void* ctx)
 {
-    std::cout << "[Test InBattleGauge] Match ended" << std::endl;
+    std::cout << "[Test] Match ended" << std::endl;
 }
 
 static void on_error_cb(const char* msg, void* ctx)
 {
-    std::cerr << "[Test InBattleGauge] Error: " << msg << std::endl;
+    std::cerr << "[Test] Error: " << msg << std::endl;
 }
 
 int main(int argc, char* argv[])
@@ -110,30 +111,30 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    std::cout << "[Test InBattleGauge] Template pack path: " << template_pack_path << std::endl;
-    std::cout << "[Test InBattleGauge] Creating scanner for: " << video_path << std::endl;
+    std::cout << "[Test] Template pack path: " << template_pack_path << std::endl;
+    std::cout << "[Test] Creating scanner for: " << video_path << std::endl;
 
     ScanConfig config = {};
     config.template_pack_path = template_pack_path;
     config.on_calib_failure = CALIB_ASK;
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;
-    config.max_frames = 1200; // Stop 600 frames (10 sec @ 60fps) after round start
+    config.max_frames = 5000; // Increase to allow round to complete
     config.debug_save_roi = 0; // Enable gauge ROI image saving for debugging
 
     ScannerHandle handle = scanner_open(video_path, &config);
     if (!handle)
     {
-        std::cerr << "[Test InBattleGauge] Failed to open scanner: " << scanner_get_last_error() << std::endl;
+        std::cerr << "[Test] Failed to open scanner: " << scanner_get_last_error() << std::endl;
         return 1;
     }
 
     g_scanner_handle = handle;
 
-    std::cout << "[Test InBattleGauge] Scanner opened successfully" << std::endl;
+    std::cout << "[Test] Scanner opened successfully" << std::endl;
 
     int total_frames = scanner_get_total_frames(handle);
-    std::cout << "[Test InBattleGauge] Total frames: " << total_frames << std::endl;
+    std::cout << "[Test] Total frames: " << total_frames << std::endl;
 
     ScanHandlers handlers = {};
     handlers.ctx = nullptr;
@@ -146,41 +147,41 @@ int main(int argc, char* argv[])
     int ret = scanner_scan(handle, &handlers);
     if (ret != 0)
     {
-        std::cerr << "[Test InBattleGauge] scanner_scan failed: " << scanner_get_last_error() << std::endl;
+        std::cerr << "[Test] scanner_scan failed: " << scanner_get_last_error() << std::endl;
         scanner_close(handle);
         return 1;
     }
 
-    std::cout << "[Test InBattleGauge] Scan completed. Frames processed: " << g_frame_count << std::endl;
-    std::cout << "[Test InBattleGauge] Output lines: " << g_output_frame_count << std::endl;
+    std::cout << "[Test] Scan completed. Frames processed: " << g_frame_count << std::endl;
+    std::cout << "[Test] Output lines: " << g_output_frame_count << std::endl;
 
     if (!g_round1_started)
     {
-        std::cerr << "[Test InBattleGauge] FAIL: Round 1 not detected" << std::endl;
+        std::cerr << "[Test] FAIL: Round 1 not detected" << std::endl;
         scanner_close(handle);
         return 1;
     }
 
     if (!g_round1_ended)
     {
-        std::cerr << "[Test InBattleGauge] FAIL: Round 1 did not end within scanned frames" << std::endl;
+        std::cerr << "[Test] FAIL: Round 1 did not end within scanned frames" << std::endl;
         scanner_close(handle);
         return 1;
     }
 
-    std::cout << "[Test InBattleGauge] === SUMMARY ===" << std::endl;
-    std::cout << "[Test InBattleGauge] Phase 1 (HP):     " << (g_hp_valid ? "PASS" : "FAIL") << " (range 0.0-1.0)" << std::endl;
-    std::cout << "[Test InBattleGauge] Phase 2 (Drive):  " << (g_drive_valid ? "PASS" : "FAIL") << " (range 0.0-6.0)" << std::endl;
-    std::cout << "[Test InBattleGauge] Phase 3 (SA):     " << (g_sa_valid ? "PASS" : "FAIL") << " (range 0-3)" << std::endl;
+    std::cout << "[Test] === SUMMARY ===" << std::endl;
+    std::cout << "[Test] Phase 1 (HP):     " << (g_hp_valid ? "PASS" : "FAIL") << " (range 0.0-1.0)" << std::endl;
+    std::cout << "[Test] Phase 2 (Drive):  " << (g_drive_valid ? "PASS" : "FAIL") << " (range 0.0-6.0)" << std::endl;
+    std::cout << "[Test] Phase 3 (SA):     " << (g_sa_valid ? "PASS" : "FAIL") << " (range 0-3)" << std::endl;
 
     if (!g_hp_valid || !g_drive_valid || !g_sa_valid)
     {
-        std::cerr << "[Test InBattleGauge] FAIL: Invalid gauge values detected" << std::endl;
+        std::cerr << "[Test] FAIL: Invalid gauge values detected" << std::endl;
         scanner_close(handle);
         return 1;
     }
 
     scanner_close(handle);
-    std::cout << "[Test InBattleGauge] Done - PASS" << std::endl;
+    std::cout << "[Test] Done - PASS" << std::endl;
     return 0;
 }
