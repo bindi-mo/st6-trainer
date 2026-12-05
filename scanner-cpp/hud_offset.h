@@ -1,4 +1,4 @@
-#ifndef HUD_OFFSET_H
+﻿#ifndef HUD_OFFSET_H
 #define HUD_OFFSET_H
 
 // HUD要素の座標定義 (正規化済み 1920x1080 座標空間)

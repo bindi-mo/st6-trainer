@@ -30,7 +30,9 @@ add_library(st6_scanner SHARED
     calibration.cpp
     raster_normalizer.cpp
     input_tracker.cpp
-    gauge.cpp
+    sa_gauge.cpp
+    hp_gauge.cpp
+    drive_gauge.cpp
     frame_meter.cpp
 )
 
