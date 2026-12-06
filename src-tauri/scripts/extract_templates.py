@@ -68,6 +68,11 @@ CATEGORIES = {
             "upper_p2_full_drive",
             "lower_p1_sa_bracket",
             "lower_p2_sa_bracket",
+            "lower_sa_number_0",
+            "lower_sa_number_1",
+            "lower_sa_number_2",
+            "lower_sa_number_3",
+            "lower_sa_number_CA",
         ],
     ),
     "2": (
