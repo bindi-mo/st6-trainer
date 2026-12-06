@@ -363,12 +363,12 @@ typedef struct
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `timer_calibration_adjustment_y` | int | Timer Y adjustment (>=0, base 47) |
-| `sa_calibration_adjustment_y` | int | SA Y adjustment (>=0, base 987) |
+| `timer_calibration_adjustment_y` | int | Timer Y adjustment (>=0, offset down from `hud_offset::TIMER_TOP_Y`) |
+| `sa_calibration_adjustment_y` | int | SA Y adjustment (>=0, offset up from `hud_offset::SA_GAUGE_Y`) |
 | `detected_char_p1`, `detected_char_p2` | char[32] | Detected character names |
 | `detected_control_type_p1`, `detected_control_type_p2` | char[16] | "classic" / "modern" |
-| `timer_base_y` | int | = 47 + timer_adjustment |
-| `sa_base_y` | int | = 987 - sa_adjustment |
+| `timer_base_y` | int | = `hud_offset::TIMER_TOP_Y` + timer_adjustment |
+| `sa_base_y` | int | = `hud_offset::SA_GAUGE_Y` - sa_adjustment |
 | `calibration_done` | int | 1=complete |
 
 ### ScanHandlers

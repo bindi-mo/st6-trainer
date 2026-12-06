@@ -150,15 +150,15 @@ extern "C"
     // Calibration result (at first round start)
     typedef struct
     {
-        int timer_calibration_adjustment_y;  // >=0 (down only, base 47)
-        int sa_calibration_adjustment_y;     // >=0 (up only=subtract, base 987)
+        int timer_calibration_adjustment_y;  // >=0 (down only), offset from hud_offset::TIMER_TOP_Y
+        int sa_calibration_adjustment_y;     // >=0 (up only=subtract, base hud_offset::SA_GAUGE_Y)
         int timer_x_offset_px;               // Horizontal offset of timer template top-left from expected X=912
         char detected_char_p1[32];
         char detected_char_p2[32];
         char detected_control_type_p1[16];   // "classic" | "modern"
         char detected_control_type_p2[16];
-        int timer_base_y;      // = 47 + timer_adjustment
-        int sa_base_y;         // = 987 - sa_adjustment
+        int timer_base_y;      // = hud_offset::TIMER_TOP_Y + timer_adjustment
+        int sa_base_y;         // = hud_offset::SA_GAUGE_Y - sa_adjustment
         int calibration_done;  // 1=complete
         int round_start_frame; // Frame number when round started (fight.png detected)
     } CalibrationResult;

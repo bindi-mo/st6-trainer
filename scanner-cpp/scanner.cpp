@@ -1054,8 +1054,8 @@ struct ScannerImpl
         load_round_logo_templates();
 
         calibration_done = true;
-        cout << "[Scanner] Anchor-based calibration complete: top_y=" << top_y_offset
-             << " bottom_y=" << bottom_y_offset
+        cout << "[Scanner] Anchor-based calibration complete: top_y_offset=" << top_y_offset
+             << " bottom_y_offset=" << bottom_y_offset
              << " (upper_conf=" << upper_confidence << ", lower_conf=" << lower_confidence << ")" << endl;
 
         return true;
@@ -1443,10 +1443,10 @@ extern "C"
         }
     }
 
-    // Helper: Run 100-frame calibration loop
+    // Helper: Run calibration loop
     static bool run_calibration_loop(ScannerImpl *impl)
     {
-        cout << "[Scanner] Starting 100-frame calibration loop..." << endl;
+        cout << "[Scanner] Starting calibration ..." << endl;
 
         // Initialize input tracker before calibration (needed for control type detection)
         if (!impl->input_tracker_initialized)
@@ -1568,7 +1568,7 @@ extern "C"
                     impl->character_names_detected = true;
 
                     cout << "[Scanner] Calibration stable at frame " << stable_frame << endl;
-                    cout << "[Scanner]   top_y=" << top_y << " bottom_y=" << bottom_y << endl;
+                    cout << "[Scanner]   top_y_offset=" << top_y << " bottom_y_offset=" << bottom_y << endl;
                     cout << "[Scanner]   char_p1=" << char_p1 << " (conf=" << char_conf_p1 << ") char_p2=" << char_p2 << " (conf=" << char_conf_p2 << ")" << endl;
                     cout << "[Scanner]   ctrl_p1=" << ctrl_p1 << " (conf=" << ctrl_conf_p1 << ") ctrl_p2=" << ctrl_p2 << " (conf=" << ctrl_conf_p2 << ")" << endl;
                     break;
@@ -1638,14 +1638,17 @@ extern "C"
         }
 
         // Populate calibration result
-        impl->current_calibration_result.timer_calibration_adjustment_y = std::max(0, impl->top_y_offset - 47);
-        impl->current_calibration_result.sa_calibration_adjustment_y = std::max(0, 987 - impl->bottom_y_offset);
+        // top_y_offset / bottom_y_offset are already offsets relative to the
+        // canonical HUD anchors (TIMER_TOP_Y / SA_GAUGE_Y), so the adjustment
+        // is the offset itself (down for the timer, up for the SA gauge).
+        impl->current_calibration_result.timer_calibration_adjustment_y = std::max(0, impl->top_y_offset);
+        impl->current_calibration_result.sa_calibration_adjustment_y = std::max(0, hud_offset::SA_GAUGE_Y - impl->bottom_y_offset);
         snprintf(impl->current_calibration_result.detected_char_p1, sizeof(impl->current_calibration_result.detected_char_p1), "%s", impl->detected_char_p1.c_str());
         snprintf(impl->current_calibration_result.detected_char_p2, sizeof(impl->current_calibration_result.detected_char_p2), "%s", impl->detected_char_p2.c_str());
         snprintf(impl->current_calibration_result.detected_control_type_p1, sizeof(impl->current_calibration_result.detected_control_type_p1), "%s", impl->pending_control_type_p1.c_str());
         snprintf(impl->current_calibration_result.detected_control_type_p2, sizeof(impl->current_calibration_result.detected_control_type_p2), "%s", impl->pending_control_type_p2.c_str());
-        impl->current_calibration_result.timer_base_y = 47 + impl->current_calibration_result.timer_calibration_adjustment_y;
-        impl->current_calibration_result.sa_base_y = 987 - impl->current_calibration_result.sa_calibration_adjustment_y;
+        impl->current_calibration_result.timer_base_y = hud_offset::TIMER_TOP_Y + impl->current_calibration_result.timer_calibration_adjustment_y;
+        impl->current_calibration_result.sa_base_y = hud_offset::SA_GAUGE_Y - impl->current_calibration_result.sa_calibration_adjustment_y;
         impl->current_calibration_result.calibration_done = 1;
         impl->current_calibration_result.round_start_frame = impl->round_start_frame;
 
@@ -1737,10 +1740,12 @@ extern "C"
             impl->frame_meter_detector_initialized = true;
         }
 
-        cout << "[Scanner] Calibration complete: top_y=" << impl->top_y_offset
-             << " bottom_y=" << impl->bottom_y_offset
+        cout << "[Scanner] Calibration complete: timer_base_y=" << impl->current_calibration_result.timer_base_y
+             << " sa_base_y=" << impl->current_calibration_result.sa_base_y
              << " (timer_adj=" << impl->current_calibration_result.timer_calibration_adjustment_y
-             << ", sa_adj=" << impl->current_calibration_result.sa_calibration_adjustment_y << ")" << endl;
+             << ", sa_adj=" << impl->current_calibration_result.sa_calibration_adjustment_y
+             << ", top_y_offset=" << impl->top_y_offset
+             << ", bottom_y_offset=" << impl->bottom_y_offset << ")" << endl;
 
         return true;
     }
@@ -1933,6 +1938,13 @@ extern "C"
             tel->burnout_p2 = dg_p2.burnout ? 1 : 0;
             tel->drive_low_p1 = dg_p1.drive_low ? 1 : 0;
             tel->drive_low_p2 = dg_p2.drive_low ? 1 : 0;
+
+            // Remaining time (seconds): timer starts at 99 at fight.png detection
+            int elapsed_frames = impl->current_frame - impl->round_start_frame;
+            int elapsed_seconds = elapsed_frames / 60;
+            int remaining_time = 99 - elapsed_seconds;
+            if (remaining_time < 0) remaining_time = 0;
+            tel->remaining_time_sec = remaining_time;
 
             // SA gauge values (0-3)
             tel->sa_p1 = static_cast<int>(std::round(sa_p1.value * 3.0));
@@ -2236,8 +2248,11 @@ extern "C"
                             return -1;
                         }
                         // After calibration, we're already at the fight frame - transition to IN_BATTLE
+                        // last_reset_frame must be the fight.png detection frame (round_start_frame),
+                        // not the calibration end frame (round_start_frame + 81), so that
+                        // frames_since_reset in IN_BATTLE is measured from the actual round start.
                         impl->current_round_state = ScannerImpl::RoundState::IN_BATTLE;
-                        impl->last_reset_frame = impl->current_frame;
+                        impl->last_reset_frame = impl->round_start_frame;
                         // Call on_round_start with calibration result
                         if (impl->scan_handlers && impl->scan_handlers->on_round_start)
                         {

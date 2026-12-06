@@ -335,16 +335,16 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
 
     int canonical_height = 1080;
 
-    // P1 SA gauge initial position (x=147, y=986 per spec)
+    // P1 SA gauge initial position (x=147, y=hud_offset::SA_GAUGE_Y per spec)
     const int p1_sa_x = 147;
-    const int p1_sa_y_initial = 986;
+    const int p1_sa_y_initial = hud_offset::SA_GAUGE_Y;
 
     // Try template matching first (P1 SA bracket at screen left edge)
     if (!lower_templates_.empty())
     {
         // Compute band from config (lower: 0.70-1.00 of canonical height)
         int band_y_start = static_cast<int>(config_.lower_band_y_start * canonical_height);
-        // SA gauge height is 35px, initial y=986, so band end = 986 + 35 = 1021 (not 1080)
+        // SA gauge height is 35px, so band end = SA_GAUGE_Y + template height (not 1080)
         int band_y_end = p1_sa_y_initial + lower_templates_[0].rows;
 
         // Search only around P1 SA gauge x position (x=147 ± tolerance, template width 252px)
@@ -373,13 +373,13 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
         }
     }
 
-    // Fallback: use fixed SA gauge position (y=986 per spec)
+    // Fallback: use fixed SA gauge position (hud_offset::SA_GAUGE_Y per spec)
     result.bottom_y_offset = p1_sa_y_initial;
     result.lower_success = true;
     result.lower_confidence = 0.9;
 
     std::cout << "[Calibration] Lower HUD calibrated (FALLBACK): bottom_y_offset="
-              << result.bottom_y_offset << " (SA gauge at y=986)" << std::endl;
+              << result.bottom_y_offset << " (SA gauge at y=" << hud_offset::SA_GAUGE_Y << ")" << std::endl;
 
     return result;
 }
