@@ -75,7 +75,8 @@ bool Calibration::load_templates()
 
 AnchorMatch Calibration::match_anchor(const cv::Mat &frame, const cv::Mat &anchor_template,
                                       int band_y_start, int band_y_end,
-                                      int x_start, int x_end)
+                                      int x_start, int x_end,
+                                      bool use_edge_matching)
 {
     AnchorMatch result;
     result.y_offset = 0;
@@ -122,11 +123,25 @@ AnchorMatch Calibration::match_anchor(const cv::Mat &frame, const cv::Mat &ancho
         return result;
     }
 
-    // Perform 2D template matching (TM_CCOEFF_NORMED)
+    // Perform 2D template matching
+    // For hollow templates (frames with empty interior), TM_CCOEFF_NORMED fails
+    // because the interior pixels dominate the correlation. Use edge-based
+    // matching (Canny + TM_CCORR_NORMED) to match only the frame border.
     cv::Mat result_map;
     try
     {
-        cv::matchTemplate(band, anchor_template, result_map, cv::TM_CCOEFF_NORMED);
+        if (use_edge_matching)
+        {
+            // Edge-based matching: extract edges from both band and template
+            cv::Mat band_edges, tmpl_edges;
+            cv::Canny(band, band_edges, 50, 150);
+            cv::Canny(anchor_template, tmpl_edges, 50, 150);
+            cv::matchTemplate(band_edges, tmpl_edges, result_map, cv::TM_CCORR_NORMED);
+        }
+        else
+        {
+            cv::matchTemplate(band, anchor_template, result_map, cv::TM_CCOEFF_NORMED);
+        }
 
         // Debug: check result_map statistics
         double min_val, max_val;
@@ -316,9 +331,9 @@ CalibrationAnchorResult Calibration::calibrate_upper(const cv::Mat &frame)
     result.top_y_offset = primary.y_offset - hud_offset::TIMER_TOP_Y;
     result.upper_confidence = primary.confidence;
 
-    std::cout << "[Calibration] Upper HUD calibrated: top_y_offset=" << result.top_y_offset
-              << " (actual timer Y=" << (hud_offset::TIMER_TOP_Y + result.top_y_offset) << ")"
-              << " confidence=" << result.upper_confidence << std::endl;
+    result.notes.push_back("[Calibration] Upper HUD calibrated: top_y_offset=" + std::to_string(result.top_y_offset) +
+                           " (actual timer Y=" + std::to_string(hud_offset::TIMER_TOP_Y + result.top_y_offset) + ")" +
+                           " confidence=" + std::to_string(result.upper_confidence));
 
     return result;
 }
@@ -352,7 +367,8 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
         int p1_sa_x_end = std::min(frame.cols, p1_sa_x + config_.search_x_tolerance_px + lower_templates_[0].cols);
 
         AnchorMatch m = match_anchor(frame, lower_templates_[0], band_y_start, band_y_end,
-                                     p1_sa_x_start, p1_sa_x_end);
+                                     p1_sa_x_start, p1_sa_x_end,
+                                     true); // edge matching for hollow SA bracket
 
         // For lower anchors (SA brackets at screen edges), relax dx check
         // since they are positioned at left/right edges, not center
@@ -366,8 +382,9 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
             result.lower_success = true;
             result.lower_confidence = m.confidence;
 
-            std::cout << "[Calibration] Lower HUD calibrated (template): bottom_y_offset="
-                      << result.bottom_y_offset << " confidence=" << result.lower_confidence << std::endl;
+            result.notes.push_back("[Calibration] Lower HUD calibrated (template): bottom_y_offset=" +
+                                   std::to_string(result.bottom_y_offset) +
+                                   " confidence=" + std::to_string(result.lower_confidence));
 
             return result;
         }
@@ -378,8 +395,9 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
     result.lower_success = true;
     result.lower_confidence = 0.9;
 
-    std::cout << "[Calibration] Lower HUD calibrated (FALLBACK): bottom_y_offset="
-              << result.bottom_y_offset << " (SA gauge at y=" << hud_offset::SA_GAUGE_Y << ")" << std::endl;
+    result.notes.push_back("[Calibration] Lower HUD calibrated (FALLBACK): bottom_y_offset=" +
+                           std::to_string(result.bottom_y_offset) +
+                           " (SA gauge at y=" + std::to_string(hud_offset::SA_GAUGE_Y) + ")");
 
     return result;
 }

@@ -35,6 +35,8 @@ struct CalibrationAnchorResult {
     double lower_confidence;
     std::string error_code;
     std::string error_message;
+    // キャリブレーション中のログ (呼び出し側が完了時にまとめて出力する)
+    std::vector<std::string> notes;
 };
 
 class Calibration {
@@ -69,7 +71,8 @@ private:
     // Match a single anchor template in the search band
     AnchorMatch match_anchor(const cv::Mat& frame, const cv::Mat& anchor_template,
                             int band_y_start, int band_y_end,
-                            int x_start = 0, int x_end = -1);
+                            int x_start = 0, int x_end = -1,
+                            bool use_edge_matching = false);
 
     // Compute consensus from multiple anchor matches
     bool compute_consensus(const std::vector<AnchorMatch>& matches,
