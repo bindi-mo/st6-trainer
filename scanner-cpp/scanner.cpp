@@ -563,6 +563,24 @@ struct ScannerImpl
         return -1.0;
     }
 
+    bool skip_black_frame(const Mat &frame) const
+    {
+        Mat gray;
+        if (frame.channels() == 3)
+            cvtColor(frame, gray, COLOR_BGR2GRAY);
+        else
+            gray = frame.clone();
+
+        double min_val, max_val;
+        minMaxLoc(gray, &min_val, &max_val);
+        if (max_val < 10.0)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     // ラウンド開始ロゴ（fight.png）を検出（スコアを返す、テンプレ無し/ROI外は -1）
     // ROI サイズはテンプレートファイルから動的に取得する（固定値は使わない）
     double detect_fight_logo(const Mat &frame, int roi_x, int roi_y) const
@@ -1456,20 +1474,6 @@ extern "C"
                 impl->current_frame++;
             }
 
-            // Skip black frames
-            Mat gray;
-            if (frame.channels() == 3)
-                cvtColor(frame, gray, COLOR_BGR2GRAY);
-            else
-                gray = frame.clone();
-
-            double min_val, max_val;
-            minMaxLoc(gray, &min_val, &max_val);
-            if (max_val < 10.0)
-            {
-                continue;
-            }
-
             // Reset match positions for this frame
             impl->char_name_match_x_p1 = 0;
             impl->char_name_match_x_p2 = 0;
@@ -2210,16 +2214,7 @@ extern "C"
 
                 impl->current_frame = frame_idx;
 
-                // Skip black frames
-                Mat gray;
-                if (frame.channels() == 3)
-                    cvtColor(frame, gray, COLOR_BGR2GRAY);
-                else
-                    gray = frame.clone();
-
-                double min_val, max_val;
-                minMaxLoc(gray, &min_val, &max_val);
-                if (max_val < 10.0)
+                if (impl->skip_black_frame(frame))
                 {
                     continue;
                 }
