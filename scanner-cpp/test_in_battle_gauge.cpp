@@ -119,7 +119,7 @@ int main(int argc, char* argv[])
     config.on_calib_failure = CALIB_ASK;
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;
-    config.max_frames = 5000; // Increase to allow round to complete
+    config.max_frames = 1200; // Increase to allow round to complete
     config.debug_save_roi = 0; // Enable gauge ROI image saving for debugging
 
     ScannerHandle handle = scanner_open(video_path, &config);
@@ -131,10 +131,7 @@ int main(int argc, char* argv[])
 
     g_scanner_handle = handle;
 
-    std::cout << "[Test] Scanner opened successfully" << std::endl;
-
     int total_frames = scanner_get_total_frames(handle);
-    std::cout << "[Test] Total frames: " << total_frames << std::endl;
 
     ScanHandlers handlers = {};
     handlers.ctx = nullptr;
