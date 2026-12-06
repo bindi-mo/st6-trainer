@@ -157,6 +157,9 @@ struct ScannerImpl
     RoundState current_round_state;
     bool match_ended; // wins.png 検出で true になり解析を終了
 
+    // キャリブレーション中のログ (完了時にまとめて出力)
+    std::vector<std::string> calib_notes;
+
     double prev_hp_p1;
     double prev_hp_p2;
     int round_index;
@@ -1041,6 +1044,12 @@ struct ScannerImpl
             return false;
         }
 
+        // キャリブレーション中のログを完了後にまとめて出力
+        for (const auto &note : upper_result.notes)
+            calib_notes.push_back(note);
+        for (const auto &note : lower_result.notes)
+            calib_notes.push_back(note);
+
         // Store calibration results
         top_y_offset = upper_result.top_y_offset;
         bottom_y_offset = lower_result.bottom_y_offset;
@@ -1054,6 +1063,12 @@ struct ScannerImpl
         load_round_logo_templates();
 
         calibration_done = true;
+
+        // キャリブレーション中のログを完了後にまとめて出力
+        for (const auto &note : calib_notes)
+            cout << note << endl;
+        calib_notes.clear();
+
         cout << "[Scanner] Anchor-based calibration complete: top_y_offset=" << top_y_offset
              << " bottom_y_offset=" << bottom_y_offset
              << " (upper_conf=" << upper_confidence << ", lower_conf=" << lower_confidence << ")" << endl;
@@ -1377,30 +1392,30 @@ extern "C"
         bool ok = true;
         if (upper_conf < impl->config.anchor_confidence_threshold)
         {
-            cout << "[Scanner] Quality gate failed: upper_conf=" << upper_conf << " < " << impl->config.anchor_confidence_threshold << endl;
+            impl->calib_notes.push_back("[Scanner] Quality gate failed: upper_conf=" + to_string(upper_conf) + " < " + to_string(impl->config.anchor_confidence_threshold));
             ok = false;
         }
         if (lower_conf < impl->config.anchor_confidence_threshold)
         {
-            cout << "[Scanner] Quality gate failed: lower_conf=" << lower_conf << " < " << impl->config.anchor_confidence_threshold << endl;
+            impl->calib_notes.push_back("[Scanner] Quality gate failed: lower_conf=" + to_string(lower_conf) + " < " + to_string(impl->config.anchor_confidence_threshold));
             ok = false;
         }
         // Character names and control types are best-effort - not required for calibration
         if (char_conf_p1 < impl->config.char_name_confidence_threshold)
         {
-            cout << "[Scanner] Info: char_conf_p1=" << char_conf_p1 << " below threshold, using best available" << endl;
+            impl->calib_notes.push_back("[Scanner] Info: char_conf_p1=" + to_string(char_conf_p1) + " below threshold, using best available");
         }
         if (char_conf_p2 < impl->config.char_name_confidence_threshold)
         {
-            cout << "[Scanner] Info: char_conf_p2=" << char_conf_p2 << " below threshold, using best available" << endl;
+            impl->calib_notes.push_back("[Scanner] Info: char_conf_p2=" + to_string(char_conf_p2) + " below threshold, using best available");
         }
         if (ctrl_conf_p1 < impl->config.control_type_confidence_threshold)
         {
-            cout << "[Scanner] Info: ctrl_conf_p1=" << ctrl_conf_p1 << " below threshold, using best available" << endl;
+            impl->calib_notes.push_back("[Scanner] Info: ctrl_conf_p1=" + to_string(ctrl_conf_p1) + " below threshold, using best available");
         }
         if (ctrl_conf_p2 < impl->config.control_type_confidence_threshold)
         {
-            cout << "[Scanner] Info: ctrl_conf_p2=" << ctrl_conf_p2 << " below threshold, using best available" << endl;
+            impl->calib_notes.push_back("[Scanner] Info: ctrl_conf_p2=" + to_string(ctrl_conf_p2) + " below threshold, using best available");
         }
         return ok;
     }
@@ -1463,7 +1478,21 @@ extern "C"
         Mat frame = impl->first_frame.clone();
         int stable_frame = -1;
 
-        for (int i = 0; i < 100; i++)
+#ifdef SCANNER_DEBUG
+        string out_dir;
+        if (impl->debug_save_roi)
+        {
+            const char *temp_env = getenv("TEMP");
+            string temp_dir = temp_env ? temp_env : "C:\\Temp";
+            out_dir = temp_dir + "\\st6-trainer";
+            namespace fs = std::filesystem;
+            fs::create_directories(out_dir);
+
+            cout << "[Debug] Saved character name ROI images to " << out_dir << endl;
+        }
+#endif
+
+        for (int i = 0; i < 81; i++)
         {
             if (i > 0)
             {
@@ -1491,24 +1520,10 @@ extern "C"
             bool chars_ok = detect_char_names(impl, frame, top_y, char_p1, char_p2, char_conf_p1, char_conf_p2);
             bool ctrls_ok = detect_control_types(impl, frame, top_y, ctrl_p1, ctrl_p2, ctrl_conf_p1, ctrl_conf_p2);
 
-            cout << "[Scanner] Cal frame " << impl->current_frame
-                 << " anchors=" << anchors_ok << " chars=" << chars_ok << " ctrls=" << ctrls_ok
-                 << " upper_conf=" << upper_conf << " lower_conf=" << lower_conf
-                 << " char_p1=" << char_p1 << "(" << char_conf_p1 << ")"
-                 << " char_p2=" << char_p2 << "(" << char_conf_p2 << ")"
-                 << " ctrl_p1=" << ctrl_p1 << "(" << ctrl_conf_p1 << ")"
-                 << " ctrl_p2=" << ctrl_p2 << "(" << ctrl_conf_p2 << ")" << endl;
-
 #ifdef SCANNER_DEBUG
             // Debug: Save character name ROI images during calibration
             if (impl->debug_save_roi)
             {
-                const char *temp_env = getenv("TEMP");
-                string temp_dir = temp_env ? temp_env : "C:\\Temp";
-                string out_dir = temp_dir + "\\st6-trainer";
-                namespace fs = std::filesystem;
-                fs::create_directories(out_dir);
-
                 int frame_number = impl->current_frame;
 
                 // P1 character name ROI - use exact match position and template's actual size
@@ -1546,8 +1561,6 @@ extern "C"
 
                 save_char_name_roi_image(frame, out_dir, "p2", frame_number,
                                          char_p2_x_start, char_p2_y_start, char_name_w_p2, char_name_h_p2);
-
-                cout << "[Debug] Saved character name ROI images to " << out_dir << " for frame " << frame_number << endl;
             }
 #endif
 
@@ -1682,6 +1695,9 @@ extern "C"
             sa_cfg.occluded_threshold = impl->config.gauge_occluded_threshold;
             sa_cfg.min_confidence = 0.3;
             impl->sa_gauge_detector->set_config(sa_cfg);
+            bool sa_ok = impl->sa_gauge_detector->initialize(impl->template_pack_path);
+            if (!sa_ok)
+                cerr << "[Scanner] Warning: SA number templates not loaded" << endl;
 
             // HP Gauge Detector
             impl->hp_gauge_detector = make_unique<HpGaugeDetector>();
@@ -1786,6 +1802,8 @@ extern "C"
                 impl->round_index++;
                 impl->last_reset_frame = impl->current_frame;
                 impl->current_round_state = ScannerImpl::RoundState::IN_BATTLE;
+                if (impl->sa_gauge_detector)
+                    impl->sa_gauge_detector->reset();
                 cout << "[Scanner] Fight logo detected at frame " << impl->current_frame
                      << " (round " << impl->round_index << " started)" << endl;
                 return true; // Round started
@@ -1898,6 +1916,13 @@ extern "C"
             save_roi_image(norm_result.normalized_frame, out_dir, "sa", "p2", frame_number,
                            SA_GAUGE_P2_X, sa_y, SA_GAUGE_WIDTH, SA_GAUGE_HEIGHT);
 
+            // SA number ROI (same coordinates as SaGaugeDetector::detect)
+            int sanum_y = bottom_y + (hud_offset::SA_NUMBER_Y - hud_offset::SA_GAUGE_Y);
+            save_roi_image(norm_result.normalized_frame, out_dir, "sanum", "p1", frame_number,
+                           SA_NUMBER_P1_X, sanum_y, SA_NUMBER_WIDTH, SA_NUMBER_HEIGHT);
+            save_roi_image(norm_result.normalized_frame, out_dir, "sanum", "p2", frame_number,
+                           SA_NUMBER_P2_X, sanum_y, SA_NUMBER_WIDTH, SA_NUMBER_HEIGHT);
+
             cout << "[Debug] Saved gauge ROI images to " << out_dir << " for frame " << frame_number << endl;
         }
 #endif
@@ -1946,26 +1971,30 @@ extern "C"
             if (remaining_time < 0) remaining_time = 0;
             tel->remaining_time_sec = remaining_time;
 
-            // SA gauge values (0-3)
-            tel->sa_p1 = static_cast<int>(std::round(sa_p1.value * 3.0));
+            // SA gauge values (0-4, 4=CA)
+            tel->sa_p1 = sa_p1.level;
             if (tel->sa_p1 < 0)
                 tel->sa_p1 = 0;
-            if (tel->sa_p1 > 3)
-                tel->sa_p1 = 3;
-            tel->sa_p2 = static_cast<int>(std::round(sa_p2.value * 3.0));
+            if (tel->sa_p1 > 4)
+                tel->sa_p1 = 4;
+            tel->sa_p2 = sa_p2.level;
             if (tel->sa_p2 < 0)
                 tel->sa_p2 = 0;
-            if (tel->sa_p2 > 3)
-                tel->sa_p2 = 3;
+            if (tel->sa_p2 > 4)
+                tel->sa_p2 = 4;
+
+            // SA gauge bar fill ratio (0.0-1.0)
+            tel->sa_bar_p1 = sa_p1.value;
+            tel->sa_bar_p2 = sa_p2.value;
         }
         else
         {
             tel->drive_p1 = 6.0;
-            tel->sa_p1 = 3;
+            tel->sa_p1 = 0;
             tel->burnout_p1 = 0;
             tel->drive_low_p1 = 0;
             tel->drive_p2 = 6.0;
-            tel->sa_p2 = 3;
+            tel->sa_p2 = 0;
             tel->burnout_p2 = 0;
             tel->drive_low_p2 = 0;
             tel->hp_p1 = 1.0;

@@ -65,8 +65,11 @@ extern "C"
         // Drive gauge (0.0-6.0)
         double drive_p1, drive_p2;
 
-        // SA gauge (0-3)
+        // SA gauge (0-4, 4=CA)
         int sa_p1, sa_p2;
+
+        // SA gauge bar fill ratio (0.0-1.0)
+        double sa_bar_p1, sa_bar_p2;
 
         // Burnout state (0/1)
         int burnout_p1, burnout_p2;
