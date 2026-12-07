@@ -22,7 +22,7 @@ struct AnchorMatch {
     double prominence;
     int dx;
     bool accepted;
-    cv::Point max_loc; // 相関ピーク位置 (band 内の座標)
+    cv::Point max_loc; // Correlation peak position (coordinates within band)
 };
 
 struct CalibrationAnchorResult {
@@ -34,7 +34,7 @@ struct CalibrationAnchorResult {
     double lower_confidence;
     std::string error_code;
     std::string error_message;
-    // キャリブレーション中のログ (呼び出し側が完了時にまとめて出力する)
+    // Log during calibration (caller outputs all at once upon completion)
     std::vector<std::string> notes;
 };
 
@@ -68,7 +68,7 @@ private:
     std::vector<cv::Mat> lower_templates_;
 
     // Match a single anchor template in the search band
-    // use_edge_matching: エッジマッチング (Canny + TM_CCORR_NORMED) を使用するか
+    // use_edge_matching: whether to use edge matching (Canny + TM_CCORR_NORMED)
     AnchorMatch match_anchor(const cv::Mat& frame, const cv::Mat& anchor_template,
                             int band_y_start, int band_y_end,
                             int x_start = 0, int x_end = -1,

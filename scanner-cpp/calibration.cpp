@@ -347,7 +347,7 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
         int p1_sa_x_start = p1_sa_x;
         int p1_sa_x_end = p1_sa_x + lower_templates_[0].cols;
 
-        // エッジマッチングでおおよその位置を探す（相関ピークはテンプレート左上からずれる）
+        // Search for approximate position using edge matching (correlation peak deviates from template top-left)
         AnchorMatch m = match_anchor(frame, lower_templates_[0], band_y_start, band_y_end,
                                      p1_sa_x_start, p1_sa_x_end,
                                      true); // エッジマッチング
@@ -359,20 +359,20 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
 
         if (m.accepted)
         {
-            // 下から探すアプローチ：
-            // テンプレートの下端エッジ部分（下部 8 行）を切り出したテンプレートで、
-            // フレーム上の実際の枠の下端位置を直接特定する
+            // Bottom-up approach:
+            // With template cut from bottom edge part of template (bottom 8 rows),
+            // directly identify the actual bottom edge position of the frame on the frame
             int edge_template_rows = std::min(8, lower_templates_[0].rows);
             cv::Mat edge_template = lower_templates_[0].rowRange(
                 lower_templates_[0].rows - edge_template_rows,
                 lower_templates_[0].rows).clone();
 
-            // おおよその位置周辺を検索帯域とする（下端を中心に探す）
+            // Use area around approximate position as search band (search centered on bottom edge)
             int approx_bottom = band_y_start + m.max_loc.y;
             int search_top = std::max(band_y_start, approx_bottom - 30);
             int search_bottom = std::min(band_y_end, approx_bottom + 30);
 
-            // フレームをグレースケール化
+            // Convert frame to grayscale
             cv::Mat frame_gray;
             if (frame.channels() == 3)
             {
@@ -383,7 +383,7 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
                 frame_gray = frame.clone();
             }
 
-            // 検索帯域を切り出してテンプレートマッチング（下端エッジのみ）
+            // Cut out search band and template match (bottom edge only)
             cv::Mat search_band = frame_gray.rowRange(search_top, search_bottom)
                                       .colRange(p1_sa_x_start, p1_sa_x_end);
             cv::Mat edge_result;
@@ -393,7 +393,7 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
             cv::Point min_loc, max_loc;
             cv::minMaxLoc(edge_result, &min_val, &max_val, &min_loc, &max_loc);
 
-            // 下端位置からテンプレート高さを引いて上端位置（SAゲージのY座標）を得る
+            // Subtract template height from bottom edge position to get top edge position (SA gauge Y coordinate)
             int bottom_edge_y = search_top + max_loc.y;
 
             result.bottom_y = bottom_edge_y - lower_templates_[0].rows;
