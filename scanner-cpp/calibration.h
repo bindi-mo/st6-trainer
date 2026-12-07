@@ -22,6 +22,7 @@ struct AnchorMatch {
     double prominence;
     int dx;
     bool accepted;
+    cv::Point max_loc; // 相関ピーク位置 (band 内の座標)
 };
 
 struct CalibrationAnchorResult {
@@ -67,6 +68,7 @@ private:
     std::vector<cv::Mat> lower_templates_;
 
     // Match a single anchor template in the search band
+    // use_edge_matching: エッジマッチング (Canny + TM_CCORR_NORMED) を使用するか
     AnchorMatch match_anchor(const cv::Mat& frame, const cv::Mat& anchor_template,
                             int band_y_start, int band_y_end,
                             int x_start = 0, int x_end = -1,

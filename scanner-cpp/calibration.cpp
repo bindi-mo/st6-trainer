@@ -167,6 +167,7 @@ AnchorMatch Calibration::match_anchor(const cv::Mat &frame, const cv::Mat &ancho
     cv::minMaxLoc(result_map, &min_val, &max_val, &min_loc, &max_loc);
 
     result.confidence = max_val;
+    result.max_loc = max_loc;
 
     // Compute prominence: v_max - max(R_i where |i - i_max| >= 3)
     // For simplicity, compute prominence as difference from median
@@ -346,14 +347,11 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
         int p1_sa_x_start = p1_sa_x;
         int p1_sa_x_end = p1_sa_x + lower_templates_[0].cols;
 
+        // エッジマッチングでおおよその位置を探す（相関ピークはテンプレート左上からずれる）
         AnchorMatch m = match_anchor(frame, lower_templates_[0], band_y_start, band_y_end,
                                      p1_sa_x_start, p1_sa_x_end,
-                                     true); // edge matching for hollow SA bracket
+                                     true); // エッジマッチング
 
-        std::cout << "band_y_start =" << band_y_start << ", band_y_end =" << band_y_end
-                  << ", pa1_sa_x_start =" << p1_sa_x_start << ", pa1_sa_x_end ="
-                  << p1_sa_x_end << std::endl;
-        std::cout << "y_offset = " << m.y_offset << " confidence = " << m.confidence << std::endl;
         // For lower anchors (SA brackets at screen edges), relax dx check
         // since they are positioned at left/right edges, not center
         // Gauge interior is hollow, so lower confidence threshold
@@ -361,8 +359,44 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
 
         if (m.accepted)
         {
-            // bottom_y = absolute Y position of SA gauge
-            result.bottom_y = band_y_start + m.y_offset - 26;
+            // 下から探すアプローチ：
+            // テンプレートの下端エッジ部分（下部 8 行）を切り出したテンプレートで、
+            // フレーム上の実際の枠の下端位置を直接特定する
+            int edge_template_rows = std::min(8, lower_templates_[0].rows);
+            cv::Mat edge_template = lower_templates_[0].rowRange(
+                lower_templates_[0].rows - edge_template_rows,
+                lower_templates_[0].rows).clone();
+
+            // おおよその位置周辺を検索帯域とする（下端を中心に探す）
+            int approx_bottom = band_y_start + m.max_loc.y;
+            int search_top = std::max(band_y_start, approx_bottom - 30);
+            int search_bottom = std::min(band_y_end, approx_bottom + 30);
+
+            // フレームをグレースケール化
+            cv::Mat frame_gray;
+            if (frame.channels() == 3)
+            {
+                cv::cvtColor(frame, frame_gray, cv::COLOR_BGR2GRAY);
+            }
+            else
+            {
+                frame_gray = frame.clone();
+            }
+
+            // 検索帯域を切り出してテンプレートマッチング（下端エッジのみ）
+            cv::Mat search_band = frame_gray.rowRange(search_top, search_bottom)
+                                      .colRange(p1_sa_x_start, p1_sa_x_end);
+            cv::Mat edge_result;
+            cv::matchTemplate(search_band, edge_template, edge_result, cv::TM_CCOEFF_NORMED);
+
+            double min_val, max_val;
+            cv::Point min_loc, max_loc;
+            cv::minMaxLoc(edge_result, &min_val, &max_val, &min_loc, &max_loc);
+
+            // 下端位置からテンプレート高さを引いて上端位置（SAゲージのY座標）を得る
+            int bottom_edge_y = search_top + max_loc.y;
+
+            result.bottom_y = bottom_edge_y - lower_templates_[0].rows;
             result.lower_success = true;
             result.lower_confidence = m.confidence;
 
