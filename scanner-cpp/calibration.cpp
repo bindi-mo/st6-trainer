@@ -15,7 +15,7 @@ Calibration::Calibration(const std::string &template_pack_path, const Calibratio
 
     // Define anchor templates per §2.3
     upper_anchors_ = {
-        "anchor/upper_timer_top_edge.png",
+        "anchor/upper_timer.png",
     };
 
     lower_anchors_ = {
@@ -275,8 +275,8 @@ CalibrationAnchorResult Calibration::calibrate_upper(const cv::Mat &frame)
     CalibrationAnchorResult result;
     result.upper_success = false;
     result.lower_success = false;
-    result.top_y_offset = 0;
-    result.bottom_y_offset = 0;
+    result.top_y = 0;
+    result.bottom_y = 0;
     result.upper_confidence = 0.0;
     result.lower_confidence = 0.0;
 
@@ -287,52 +287,34 @@ CalibrationAnchorResult Calibration::calibrate_upper(const cv::Mat &frame)
         return result;
     }
 
-    // Compute band from config (upper: 0.00-0.25 of canonical height)
-    // Add margin for anchor template height
+    // Compute band from config
     int canonical_height = 1080;
-    int band_y_start = static_cast<int>(config_.upper_band_y_start * canonical_height);
+    int band_y_start = hud_offset::TIMER_TOP_Y;
     int band_y_end = static_cast<int>(config_.upper_band_y_end * canonical_height);
+    band_y_end = band_y_end + upper_templates_[0].rows;
 
-    // Ensure band is tall enough for largest anchor template
-    int max_template_height = 0;
-    for (const auto &tmpl : upper_templates_)
-    {
-        max_template_height = std::max(max_template_height, tmpl.rows);
-    }
-    band_y_end = std::max(band_y_end, band_y_start + max_template_height + 10);
-
-    // Match all upper anchors
+    // Match upper anchor (upper_timer)
     std::vector<AnchorMatch> matches;
-    for (size_t i = 0; i < upper_templates_.size(); i++)
-    {
-        AnchorMatch m = match_anchor(frame, upper_templates_[i], band_y_start, band_y_end);
-        // For anchors at screen edges (HP corners), relax dx check
-        // since they are positioned at left/right edges, not center
-        // Only upper_timer_top_edge.png (index 0) is centered
-        if (i > 0)
-        {
-            m.accepted = m.confidence >= config_.confidence_threshold &&
-                         m.prominence >= config_.prominence_threshold;
-        }
-        matches.push_back(m);
-    }
+    AnchorMatch m = match_anchor(frame, upper_templates_[0], band_y_start, band_y_end);
+    m.accepted = m.confidence >= config_.confidence_threshold &&
+                 m.prominence >= config_.prominence_threshold;
+    matches.push_back(m);
 
-    // Use upper_timer_top_edge.png (index 0) as primary anchor for top_y_offset
+    // Use upper_timer.png (index 0) as primary anchor for top_y
     // It's the topmost element of the upper HUD
     const AnchorMatch &primary = matches[0];
     if (!primary.accepted)
     {
         result.error_code = "E_CALIB_AMBIGUOUS";
-        result.error_message = "Primary anchor (upper_timer_top_edge) not accepted";
+        result.error_message = "Primary anchor (upper_timer) not accepted";
         return result;
     }
 
     result.upper_success = true;
-    result.top_y_offset = primary.y_offset - hud_offset::TIMER_TOP_Y;
+    result.top_y = hud_offset::TIMER_TOP_Y + primary.y_offset;
     result.upper_confidence = primary.confidence;
 
-    result.notes.push_back("[Calibration] Upper HUD calibrated: top_y_offset=" + std::to_string(result.top_y_offset) +
-                           " (actual timer Y=" + std::to_string(hud_offset::TIMER_TOP_Y + result.top_y_offset) + ")" +
+    result.notes.push_back("[Calibration] Upper HUD calibrated: top_y=" + std::to_string(result.top_y) +
                            " confidence=" + std::to_string(result.upper_confidence));
 
     return result;
@@ -343,8 +325,8 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
     CalibrationAnchorResult result;
     result.upper_success = false;
     result.lower_success = false;
-    result.top_y_offset = 0;
-    result.bottom_y_offset = 0;
+    result.top_y = 0;
+    result.bottom_y = 0;
     result.upper_confidence = 0.0;
     result.lower_confidence = 0.0;
 
@@ -357,33 +339,35 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
     // Try template matching first (P1 SA bracket at screen left edge)
     if (!lower_templates_.empty())
     {
-        // Compute band from config (lower: 0.70-1.00 of canonical height)
-        int band_y_start = static_cast<int>(config_.lower_band_y_start * canonical_height);
-        // SA gauge height is 35px, so band end = SA_GAUGE_Y + template height (not 1080)
-        int band_y_end = p1_sa_y_initial + lower_templates_[0].rows;
+        int band_y_start = static_cast<int>(config_.lower_band_y_end * canonical_height);
+        int band_y_end = p1_sa_y_initial + lower_templates_[0].rows + 10;
 
-        // Search only around P1 SA gauge x position (x=147 ± tolerance, template width 252px)
-        int p1_sa_x_start = std::max(0, p1_sa_x - config_.search_x_tolerance_px);
-        int p1_sa_x_end = std::min(frame.cols, p1_sa_x + config_.search_x_tolerance_px + lower_templates_[0].cols);
+        // Search only around P1 SA gauge x position
+        int p1_sa_x_start = p1_sa_x;
+        int p1_sa_x_end = p1_sa_x + lower_templates_[0].cols;
 
         AnchorMatch m = match_anchor(frame, lower_templates_[0], band_y_start, band_y_end,
                                      p1_sa_x_start, p1_sa_x_end,
                                      true); // edge matching for hollow SA bracket
 
+        std::cout << "band_y_start =" << band_y_start << ", band_y_end =" << band_y_end
+                  << ", pa1_sa_x_start =" << p1_sa_x_start << ", pa1_sa_x_end ="
+                  << p1_sa_x_end << std::endl;
+        std::cout << "y_offset = " << m.y_offset << " confidence = " << m.confidence << std::endl;
         // For lower anchors (SA brackets at screen edges), relax dx check
         // since they are positioned at left/right edges, not center
         // Gauge interior is hollow, so lower confidence threshold
-        m.accepted = m.confidence >= 0.10;
+        m.accepted = m.confidence >= 0.20;
 
         if (m.accepted)
         {
-            // bottom_y_offset = absolute Y position of SA gauge
-            result.bottom_y_offset = band_y_start + m.y_offset;
+            // bottom_y = absolute Y position of SA gauge
+            result.bottom_y = band_y_start + m.y_offset - 26;
             result.lower_success = true;
             result.lower_confidence = m.confidence;
 
-            result.notes.push_back("[Calibration] Lower HUD calibrated (template): bottom_y_offset=" +
-                                   std::to_string(result.bottom_y_offset) +
+            result.notes.push_back("[Calibration] Lower HUD calibrated: bottom_y=" +
+                                   std::to_string(result.bottom_y) +
                                    " confidence=" + std::to_string(result.lower_confidence));
 
             return result;
@@ -391,12 +375,12 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
     }
 
     // Fallback: use fixed SA gauge position (hud_offset::SA_GAUGE_Y per spec)
-    result.bottom_y_offset = p1_sa_y_initial;
+    result.bottom_y = hud_offset::SA_GAUGE_Y;
     result.lower_success = true;
     result.lower_confidence = 0.9;
 
-    result.notes.push_back("[Calibration] Lower HUD calibrated (FALLBACK): bottom_y_offset=" +
-                           std::to_string(result.bottom_y_offset) +
+    result.notes.push_back("[Calibration] Lower HUD calibrated (FALLBACK): bottom_y=" +
+                           std::to_string(result.bottom_y) +
                            " (SA gauge at y=" + std::to_string(hud_offset::SA_GAUGE_Y) + ")");
 
     return result;

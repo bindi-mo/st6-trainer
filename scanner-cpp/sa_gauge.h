@@ -12,8 +12,8 @@ namespace st6
     // SA gauge ROIs in canonical 1920x1080 coordinates.
     constexpr int SA_GAUGE_P1_X = 148;
     constexpr int SA_GAUGE_P2_X = 1518;
-    constexpr int SA_GAUGE_WIDTH = 252;
-    constexpr int SA_GAUGE_HEIGHT = 35;
+    constexpr int SA_GAUGE_WIDTH = 255;
+    constexpr int SA_GAUGE_HEIGHT = 37;
     constexpr int SA_NUMBER_P1_X = 80;
     constexpr int SA_NUMBER_P2_X = 1762;
     constexpr int SA_NUMBER_WIDTH = 76;
@@ -74,9 +74,9 @@ namespace st6
         void reset();
 
         // フレームからSAゲージを読み取り (canonical 1920x1080 想定)
-        // bottom_y_offset_px: キャリブレーション由来の lower SA バー Y 座標
+        // bottom_y: キャリブレーション由来の lower SA バー Y 座標
         void detect(const cv::Mat &frame,
-                    int bottom_y_offset_px,
+                    int bottom_y,
                     SaGaugeReading &out_p1,
                     SaGaugeReading &out_p2);
 

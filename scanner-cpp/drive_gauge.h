@@ -131,9 +131,9 @@ public:
     bool initialize(const std::string &template_pack_path);
 
     // 正規化フレームからドライブゲージを検出 (P1/P2 同時)
-    // top_y_offset_px: キャリブレーション由来の upper_timer_top_edge Y 座標 (TIMER_TOP_Yからのオフセット)
+    // top_y: キャリブレーション由来の upper_timer Y 座標
     void detect(const cv::Mat &normalized_frame,
-                int top_y_offset_px,
+                int top_y,
                 DriveGaugeReading &out_p1,
                 DriveGaugeReading &out_p2);
 

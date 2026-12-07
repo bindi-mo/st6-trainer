@@ -20,7 +20,7 @@ namespace hud_offset {
     constexpr int CHAR_NAME_P2_RIGHT = 993; // キャラ名 P2 右端Xオフセット
     constexpr int CHAR_NAME_Y = -18;       // キャラ名 Yオフセット
     constexpr int SA_GAUGE_Y = 987;        // SAゲージ Y座標 (絶対座標、1080基準)
-    constexpr int SA_NUMBER_Y = 962;
+    constexpr int SA_NUMBER_Y = -22;       // SAゲージ オフセット
     constexpr int FRAME_METER_Y = 799;     // フレームメーター Y座標 (絶対座標)
 }
 

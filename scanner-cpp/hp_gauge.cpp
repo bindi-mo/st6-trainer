@@ -63,7 +63,7 @@ namespace st6
     }
 
     void HpGaugeDetector::detect(const cv::Mat &normalized_frame,
-                                 int top_y_offset_px,
+                                 int top_y,
                                  HpGaugeReading &out_p1,
                                  HpGaugeReading &out_p2)
     {
@@ -73,7 +73,7 @@ namespace st6
 
         int p1_x = hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P1;
         int p2_x = hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P2;
-        int hp_y = hud_offset::TIMER_TOP_Y + top_y_offset_px + hud_offset::HP_GAUGE_Y;
+        int hp_y = top_y + hud_offset::HP_GAUGE_Y;
         int p1_hp_w = p1_gauge_size_.width;
         int p1_hp_h = p1_gauge_size_.height;
         int p2_hp_w = p2_gauge_size_.width;

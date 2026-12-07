@@ -72,8 +72,8 @@ pub struct MatchMetadata {
     pub source_resolution: [c_char; 32],
     pub source_fps: c_double,
     pub canonical_raster: [c_int; 2],
-    pub top_y_offset: c_int,
-    pub bottom_y_offset: c_int,
+    pub top_y: c_int,
+    pub bottom_y: c_int,
     pub offset_snapped: c_int,
     pub manual_verified: c_int, // -1=null, 0=false, 1=true
     pub input_history_available: c_int,
@@ -419,15 +419,15 @@ impl Scanner {
     /// Returns true if successful
     pub fn set_manual_offsets(
         &self,
-        top_y_offset: i32,
-        bottom_y_offset: i32,
+        top_y: i32,
+        bottom_y: i32,
         manual_verified: i32,
     ) -> ScannerResult<bool> {
         let ret = unsafe {
             (self.fn_set_manual_offsets)(
                 self.handle,
-                top_y_offset,
-                bottom_y_offset,
+                top_y,
+                bottom_y,
                 manual_verified,
             )
         };
@@ -592,8 +592,8 @@ pub struct MatchMetadataOut {
     pub source_resolution: String,
     pub source_fps: f64,
     pub canonical_raster: [i32; 2],
-    pub top_y_offset: i32,
-    pub bottom_y_offset: i32,
+    pub top_y: i32,
+    pub bottom_y: i32,
     pub offset_snapped: bool,
     pub manual_verified: Option<bool>,
     pub input_history_available: bool,
@@ -617,8 +617,8 @@ impl From<MatchMetadata> for MatchMetadataOut {
             source_resolution: c_arr_to_string(&m.source_resolution),
             source_fps: m.source_fps,
             canonical_raster: [m.canonical_raster[0], m.canonical_raster[1]],
-            top_y_offset: m.top_y_offset,
-            bottom_y_offset: m.bottom_y_offset,
+            top_y: m.top_y,
+            bottom_y: m.bottom_y,
             offset_snapped: m.offset_snapped != 0,
             manual_verified: match m.manual_verified {
                 -1 => None,

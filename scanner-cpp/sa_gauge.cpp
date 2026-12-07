@@ -38,13 +38,13 @@ namespace st6
     SaGaugeDetector::SaGaugeDetector()
     {
         // デフォルト設定 (OpenCV HSV: H 0-179, S 0-255, V 0-255)
-        config_.sa_hsv_min_p1 = cv::Scalar(100, 50, 50); // 赤 SA ゲージ
-        config_.sa_hsv_max_p1 = cv::Scalar(130, 255, 255);
-        config_.sa_hsv_min_p2 = cv::Scalar(35, 80, 80); // 青 SA ゲージ
-        config_.sa_hsv_max_p2 = cv::Scalar(70, 255, 255);
+        config_.sa_hsv_min_p1 = cv::Scalar(150, 100, 100); // マゼンタ/ピンク SA ゲージ (P1)
+        config_.sa_hsv_max_p1 = cv::Scalar(179, 255, 255);
+        config_.sa_hsv_min_p2 = cv::Scalar(80, 100, 100); // シアン SA ゲージ (P2)
+        config_.sa_hsv_max_p2 = cv::Scalar(100, 255, 255);
         config_.occluded_threshold = 10;
         config_.min_confidence = 0.3;
-        config_.number_threshold = 0.85;
+        config_.number_threshold = 0.75;
         config_.number_latch_frames = 3;
         config_.ca_level = 4;
         config_.number_roi_pad_x = 8;
@@ -282,7 +282,7 @@ namespace st6
     }
 
     void SaGaugeDetector::detect(const Mat &frame,
-                                 int bottom_y_offset_px,
+                                 int bottom_y,
                                  SaGaugeReading &out_p1,
                                  SaGaugeReading &out_p2)
     {
@@ -290,12 +290,19 @@ namespace st6
         out_p1 = SaGaugeReading{};
         out_p2 = SaGaugeReading{};
 
-        // HSV 変換
+        // HSV 変換 (ゲージバー検出用)
         Mat hsv;
         if (frame.channels() == 3)
             cvtColor(frame, hsv, COLOR_BGR2HSV);
         else
             hsv = frame.clone();
+
+        // 数値テンプレートマッチング用のグレースケール (BGR から直接変換)
+        Mat gray;
+        if (frame.channels() == 3)
+            cvtColor(frame, gray, COLOR_BGR2GRAY);
+        else
+            gray = frame.clone();
 
         // ヘルパー: ROI の Y 範囲をフレーム境界内にクランプ
         auto clamp_roi_y = [&](int y_start, int y_end)
@@ -306,8 +313,8 @@ namespace st6
         };
 
         // ===== SA ゲージ =====
-        // Y 位置: bottom_y_offset (キャリブレーションで検出された SA ブラケット位置)
-        int sa_y = bottom_y_offset_px;
+        // Y 位置: bottom_y (キャリブレーションで検出された SA ブラケット位置)
+        int sa_y = bottom_y;
         auto [sa_ys, sa_ye] = clamp_roi_y(sa_y, sa_y + SA_GAUGE_HEIGHT);
 
         // SA ゲージ実位置 (canonical 1920x1080)
@@ -332,10 +339,10 @@ namespace st6
 
         // ===== 数値テンプレートマッチング =====
         // 数値 ROI (canonical 1920x1080): P1 x=80, P2 x=1762, y=SA_NUMBER_Y
-        // SA ゲージと同じく bottom_y_offset (lower offset) で Y を調整する
+        // SA ゲージと同じく bottom_y で Y を調整する
         // (SA_NUMBER_Y は SA_GAUGE_Y からの相対オフセット)
         // テンプレート (76x67) と ROI が同寸だと 1px ずれで失敗するため左右にパディングする
-        int num_y = bottom_y_offset_px + (hud_offset::SA_NUMBER_Y - hud_offset::SA_GAUGE_Y);
+        int num_y = bottom_y + hud_offset::SA_NUMBER_Y;
         auto [num_ys, num_ye] = clamp_roi_y(num_y, num_y + SA_NUMBER_HEIGHT);
 
         int pad = max(0, config_.number_roi_pad_x);
@@ -349,20 +356,14 @@ namespace st6
         Mat p1_num_gray, p2_num_gray;
         if (p1_num_x_end > p1_num_x_start && num_ye > num_ys)
         {
-            Mat p1_num_roi = hsv.rowRange(num_ys, num_ye).colRange(p1_num_x_start, p1_num_x_end);
-            if (p1_num_roi.channels() == 3)
-                cvtColor(p1_num_roi, p1_num_gray, COLOR_BGR2GRAY);
-            else
-                p1_num_gray = p1_num_roi.clone();
+            Mat p1_num_roi = gray.rowRange(num_ys, num_ye).colRange(p1_num_x_start, p1_num_x_end);
+            p1_num_gray = p1_num_roi.clone();
             raw_p1 = read_number(p1_num_gray, num_conf_p1);
         }
         if (p2_num_x_end > p2_num_x_start && num_ye > num_ys)
         {
-            Mat p2_num_roi = hsv.rowRange(num_ys, num_ye).colRange(p2_num_x_start, p2_num_x_end);
-            if (p2_num_roi.channels() == 3)
-                cvtColor(p2_num_roi, p2_num_gray, COLOR_BGR2GRAY);
-            else
-                p2_num_gray = p2_num_roi.clone();
+            Mat p2_num_roi = gray.rowRange(num_ys, num_ye).colRange(p2_num_x_start, p2_num_x_end);
+            p2_num_gray = p2_num_roi.clone();
             raw_p2 = read_number(p2_num_gray, num_conf_p2);
         }
 

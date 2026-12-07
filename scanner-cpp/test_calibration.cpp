@@ -29,10 +29,8 @@ static void on_round_start_cb(int round_index, const CalibrationResult *calib, v
     {
         g_calibration_seen = true;
         std::cout << "[Test Calibration] Round " << round_index << " calibration:" << std::endl;
-        std::cout << "  timer_adjustment_y=" << calib->timer_calibration_adjustment_y << std::endl;
-        std::cout << "  sa_adjustment_y=" << calib->sa_calibration_adjustment_y << std::endl;
-        std::cout << "  timer_base_y=" << calib->timer_base_y << std::endl;
-        std::cout << "  sa_base_y=" << calib->sa_base_y << std::endl;
+        std::cout << "  timer_y=" << calib->timer_y << std::endl;
+        std::cout << "  sa_y=" << calib->sa_y << std::endl;
         std::cout << "  char_p1=" << calib->detected_char_p1 << std::endl;
         std::cout << "  char_p2=" << calib->detected_char_p2 << std::endl;
         std::cout << "  ctrl_p1=" << calib->detected_control_type_p1 << std::endl;

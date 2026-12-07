@@ -469,7 +469,7 @@ bool DriveGaugeDetector::initialize(const std::string &template_pack_path)
 }
 
 void DriveGaugeDetector::detect(const cv::Mat &normalized_frame,
-                                int top_y_offset_px,
+                                int top_y,
                                 DriveGaugeReading &out_p1,
                                 DriveGaugeReading &out_p2)
 {
@@ -479,7 +479,7 @@ void DriveGaugeDetector::detect(const cv::Mat &normalized_frame,
 
     int p1_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P1;
     int p2_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2;
-    int drive_y = hud_offset::TIMER_TOP_Y + top_y_offset_px + hud_offset::DRIVE_GAUGE_Y;
+    int drive_y = top_y + hud_offset::DRIVE_GAUGE_Y;
     int drive_w = config_.gauge_width;
     int drive_h = config_.gauge_height;
 

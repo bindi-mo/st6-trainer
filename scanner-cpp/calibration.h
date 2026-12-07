@@ -6,16 +6,14 @@
 #include <vector>
 
 struct CalibrationConfig {
-    double upper_band_y_start;  // 0.00
-    double upper_band_y_end;    // 0.25
-    double lower_band_y_start;  // 0.70
-    double lower_band_y_end;    // 1.00
-    int search_x_tolerance_px;  // 32
-    double confidence_threshold; // 0.90
-    double prominence_threshold; // 0.10
-    int max_dx_px;              // 2
-    double consensus_survival_min; // 0.80
-    int consensus_vote_window_px;  // 2
+    double upper_band_y_end;
+    double lower_band_y_end;
+    int search_x_tolerance_px;
+    double confidence_threshold;
+    double prominence_threshold;
+    int max_dx_px;
+    double consensus_survival_min;
+    int consensus_vote_window_px;
 };
 
 struct AnchorMatch {
@@ -29,8 +27,8 @@ struct AnchorMatch {
 struct CalibrationAnchorResult {
     bool upper_success;
     bool lower_success;
-    int top_y_offset;
-    int bottom_y_offset;
+    int top_y;
+    int bottom_y;
     double upper_confidence;
     double lower_confidence;
     std::string error_code;

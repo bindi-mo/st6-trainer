@@ -51,10 +51,10 @@ static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, 
         int remaining_time = 99 - elapsed_seconds;
         if (remaining_time < 0) remaining_time = 0;
 
-        std::printf("[Test] %4dF (%3ds): P1(HP=%.2f, SA=%d, DG=%.1f, BO=%d), P2(HP=%.2f, SA=%d, DG=%.1f, BO=%d)\n",
+        std::printf("[Test] %4dF (%3ds): P1(HP=%.2f, SA=%d, SA_bar=%.2f, DG=%.1f, BO=%d), P2(HP=%.2f, SA=%d, SA_bar=%.2f, DG=%.1f, BO=%d)\n",
                     tel->frame_number, remaining_time,
-                    tel->hp_p1, tel->sa_p1, tel->drive_p1, tel->burnout_p1,
-                    tel->hp_p2, tel->sa_p2, tel->drive_p2, tel->burnout_p2);
+                    tel->hp_p1, tel->sa_p1, tel->sa_bar_p1, tel->drive_p1, tel->burnout_p1,
+                    tel->hp_p2, tel->sa_p2, tel->sa_bar_p2, tel->drive_p2, tel->burnout_p2);
         g_output_frame_count++;
     }
 }

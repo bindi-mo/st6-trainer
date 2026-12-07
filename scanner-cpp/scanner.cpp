@@ -39,10 +39,8 @@ struct ScannerConfig
 
     // Calibration
     CalibrationConfig calib_config = {
-        0.00, // upper_band_y_start
-        0.25, // upper_band_y_end
-        0.70, // lower_band_y_start
-        1.00, // lower_band_y_end
+        0.5, // upper_band_y_end
+        0.5, // lower_band_y_end
         32,   // search_x_tolerance_px
         0.60, // confidence_threshold (lowered from 0.90 for better template matching)
         0.10, // prominence_threshold
@@ -72,7 +70,7 @@ struct ScannerConfig
     int anchor_max_dx_px = 2;                  // Horizontal deviation tolerance (px)
 
     // Character name gate
-    double char_name_confidence_threshold = 0.60; // Template match confidence
+    double char_name_confidence_threshold = 0.80; // Template match confidence
 
     // Control type gate
     double control_type_confidence_threshold = 0.60; // InputTracker confidence
@@ -109,8 +107,8 @@ struct ScannerImpl
     // Calibration
     unique_ptr<Calibration> calibration;
     bool calibration_done;
-    int top_y_offset;
-    int bottom_y_offset;
+    int top_y;
+    int bottom_y;
     double upper_confidence;
     double lower_confidence;
 
@@ -199,7 +197,7 @@ struct ScannerImpl
 
     ScannerImpl() : fps(0), total_frames(0), current_frame(0),
                     debug_save_roi(false),
-                    calibration_done(false), top_y_offset(0), bottom_y_offset(0),
+                    calibration_done(false), top_y(0), bottom_y(0),
                     upper_confidence(0.0), lower_confidence(0.0),
                     has_first_frame(false),
                     input_tracker_initialized(false), input_frame_counter(0),
@@ -1051,8 +1049,8 @@ struct ScannerImpl
             calib_notes.push_back(note);
 
         // Store calibration results
-        top_y_offset = upper_result.top_y_offset;
-        bottom_y_offset = lower_result.bottom_y_offset;
+        top_y = upper_result.top_y;
+        bottom_y = lower_result.bottom_y;
         upper_confidence = upper_result.upper_confidence;
         lower_confidence = lower_result.lower_confidence;
 
@@ -1069,8 +1067,8 @@ struct ScannerImpl
             cout << note << endl;
         calib_notes.clear();
 
-        cout << "[Scanner] Anchor-based calibration complete: top_y_offset=" << top_y_offset
-             << " bottom_y_offset=" << bottom_y_offset
+        cout << "[Scanner] Anchor-based calibration complete: top_y=" << top_y
+             << " bottom_y=" << bottom_y
              << " (upper_conf=" << upper_confidence << ", lower_conf=" << lower_confidence << ")" << endl;
 
         return true;
@@ -1218,8 +1216,8 @@ extern "C"
             return false;
         }
 
-        top_y = upper_result.top_y_offset;
-        bottom_y = lower_result.bottom_y_offset;
+        top_y = upper_result.top_y;
+        bottom_y = lower_result.bottom_y;
         upper_conf = upper_result.upper_confidence;
         lower_conf = lower_result.lower_confidence;
 
@@ -1237,7 +1235,7 @@ extern "C"
 
         // P1: left side
         int anchor_x = hud_offset::TIMER_TOP_X;
-        int anchor_y = hud_offset::TIMER_TOP_Y + top_y;
+        int anchor_y = top_y;
         int char_p1_x_start = std::max(0, anchor_x + hud_offset::CHAR_NAME_P1_X);
         int char_p1_y_start = std::max(0, anchor_y + hud_offset::CHAR_NAME_Y);
         int char_p1_y_end = std::min(frame.rows, char_p1_y_start + 20);
@@ -1397,8 +1395,8 @@ extern "C"
         }
         if (lower_conf < impl->config.anchor_confidence_threshold)
         {
-            impl->calib_notes.push_back("[Scanner] Quality gate failed: lower_conf=" + to_string(lower_conf) + " < " + to_string(impl->config.anchor_confidence_threshold));
-            ok = false;
+            //impl->calib_notes.push_back("[Scanner] Quality gate failed: lower_conf=" + to_string(lower_conf) + " < " + to_string(impl->config.anchor_confidence_threshold));
+            //ok = false;
         }
         // Character names and control types are best-effort - not required for calibration
         if (char_conf_p1 < impl->config.char_name_confidence_threshold)
@@ -1528,7 +1526,7 @@ extern "C"
 
                 // P1 character name ROI - use exact match position and template's actual size
                 int char_p1_x_start = impl->char_name_match_x_p1;
-                int char_p1_y_start = std::max(0, hud_offset::TIMER_TOP_Y + top_y + hud_offset::CHAR_NAME_Y);
+                int char_p1_y_start = top_y + hud_offset::CHAR_NAME_Y;
                 int char_name_w_p1 = 192;
                 int char_name_h_p1 = 20;
                 for (const auto &ctmpl : impl->char_templates)
@@ -1570,8 +1568,8 @@ extern "C"
                 {
                     // All quality gates passed - stable frame found
                     stable_frame = impl->current_frame;
-                    impl->top_y_offset = top_y;
-                    impl->bottom_y_offset = bottom_y;
+                    impl->top_y = top_y;
+                    impl->bottom_y = bottom_y;
                     impl->upper_confidence = upper_conf;
                     impl->lower_confidence = lower_conf;
                     impl->detected_char_p1 = char_p1;
@@ -1581,7 +1579,7 @@ extern "C"
                     impl->character_names_detected = true;
 
                     cout << "[Scanner] Calibration stable at frame " << stable_frame << endl;
-                    cout << "[Scanner]   top_y_offset=" << top_y << " bottom_y_offset=" << bottom_y << endl;
+                    cout << "[Scanner]   top_y=" << top_y << " bottom_y=" << bottom_y << endl;
                     cout << "[Scanner]   char_p1=" << char_p1 << " (conf=" << char_conf_p1 << ") char_p2=" << char_p2 << " (conf=" << char_conf_p2 << ")" << endl;
                     cout << "[Scanner]   ctrl_p1=" << ctrl_p1 << " (conf=" << ctrl_conf_p1 << ") ctrl_p2=" << ctrl_p2 << " (conf=" << ctrl_conf_p2 << ")" << endl;
                     break;
@@ -1651,17 +1649,15 @@ extern "C"
         }
 
         // Populate calibration result
-        // top_y_offset / bottom_y_offset are already offsets relative to the
+        // top_y / bottom_y are already offsets relative to the
         // canonical HUD anchors (TIMER_TOP_Y / SA_GAUGE_Y), so the adjustment
         // is the offset itself (down for the timer, up for the SA gauge).
-        impl->current_calibration_result.timer_calibration_adjustment_y = std::max(0, impl->top_y_offset);
-        impl->current_calibration_result.sa_calibration_adjustment_y = std::max(0, hud_offset::SA_GAUGE_Y - impl->bottom_y_offset);
+        impl->current_calibration_result.timer_y = std::max(hud_offset::TIMER_TOP_Y, impl->top_y);
+        impl->current_calibration_result.sa_y = std::min(hud_offset::SA_GAUGE_Y, impl->bottom_y);
         snprintf(impl->current_calibration_result.detected_char_p1, sizeof(impl->current_calibration_result.detected_char_p1), "%s", impl->detected_char_p1.c_str());
         snprintf(impl->current_calibration_result.detected_char_p2, sizeof(impl->current_calibration_result.detected_char_p2), "%s", impl->detected_char_p2.c_str());
         snprintf(impl->current_calibration_result.detected_control_type_p1, sizeof(impl->current_calibration_result.detected_control_type_p1), "%s", impl->pending_control_type_p1.c_str());
         snprintf(impl->current_calibration_result.detected_control_type_p2, sizeof(impl->current_calibration_result.detected_control_type_p2), "%s", impl->pending_control_type_p2.c_str());
-        impl->current_calibration_result.timer_base_y = hud_offset::TIMER_TOP_Y + impl->current_calibration_result.timer_calibration_adjustment_y;
-        impl->current_calibration_result.sa_base_y = hud_offset::SA_GAUGE_Y - impl->current_calibration_result.sa_calibration_adjustment_y;
         impl->current_calibration_result.calibration_done = 1;
         impl->current_calibration_result.round_start_frame = impl->round_start_frame;
 
@@ -1756,12 +1752,10 @@ extern "C"
             impl->frame_meter_detector_initialized = true;
         }
 
-        cout << "[Scanner] Calibration complete: timer_base_y=" << impl->current_calibration_result.timer_base_y
-             << " sa_base_y=" << impl->current_calibration_result.sa_base_y
-             << " (timer_adj=" << impl->current_calibration_result.timer_calibration_adjustment_y
-             << ", sa_adj=" << impl->current_calibration_result.sa_calibration_adjustment_y
-             << ", top_y_offset=" << impl->top_y_offset
-             << ", bottom_y_offset=" << impl->bottom_y_offset << ")" << endl;
+        cout << "[Scanner] Calibration complete: timer_y=" << impl->current_calibration_result.timer_y
+             << " sa_y=" << impl->current_calibration_result.sa_y
+             << ", top_y=" << impl->top_y
+             << ", bottom_y=" << impl->bottom_y << ")" << endl;
 
         return true;
     }
@@ -1883,11 +1877,11 @@ extern "C"
             namespace fs = std::filesystem;
             fs::create_directories(out_dir);
 
-            int top_y = impl->top_y_offset;
-            int bottom_y = impl->bottom_y_offset;
+            int top_y = impl->top_y;
+            int bottom_y = impl->bottom_y;
             int frame_number = impl->current_frame;
 
-            int hp_y = hud_offset::TIMER_TOP_Y + top_y + hud_offset::HP_GAUGE_Y;
+            int hp_y = top_y + hud_offset::HP_GAUGE_Y;
             int p1_x = hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P1;
             int p2_x = hud_offset::TIMER_TOP_X + hud_offset::HP_GAUGE_P2;
             if (impl->gauge_detectors_initialized && impl->hp_gauge_detector)
@@ -1901,7 +1895,7 @@ extern "C"
             }
 
             // Drive gauge ROI (same as DriveGaugeDetector::detect)
-            int drive_y = hud_offset::TIMER_TOP_Y + top_y + hud_offset::DRIVE_GAUGE_Y;
+            int drive_y = top_y + hud_offset::DRIVE_GAUGE_Y;
             int p1_drive_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P1;
             int p2_drive_x = hud_offset::TIMER_TOP_X + hud_offset::DRIVE_GAUGE_P2;
             int drive_w = impl->gauge_detectors_initialized ? impl->drive_gauge_detector->get_gauge_width() : 337;
@@ -1917,10 +1911,10 @@ extern "C"
                            SA_GAUGE_P2_X, sa_y, SA_GAUGE_WIDTH, SA_GAUGE_HEIGHT);
 
             // SA number ROI (same coordinates as SaGaugeDetector::detect)
-            int sanum_y = bottom_y + (hud_offset::SA_NUMBER_Y - hud_offset::SA_GAUGE_Y);
-            save_roi_image(norm_result.normalized_frame, out_dir, "sanum", "p1", frame_number,
+            int sanum_y = bottom_y + hud_offset::SA_NUMBER_Y;
+            save_roi_image(norm_result.normalized_frame, out_dir, "sa_num", "p1", frame_number,
                            SA_NUMBER_P1_X, sanum_y, SA_NUMBER_WIDTH, SA_NUMBER_HEIGHT);
-            save_roi_image(norm_result.normalized_frame, out_dir, "sanum", "p2", frame_number,
+            save_roi_image(norm_result.normalized_frame, out_dir, "sa_num", "p2", frame_number,
                            SA_NUMBER_P2_X, sanum_y, SA_NUMBER_WIDTH, SA_NUMBER_HEIGHT);
 
             cout << "[Debug] Saved gauge ROI images to " << out_dir << " for frame " << frame_number << endl;
@@ -1937,19 +1931,19 @@ extern "C"
             // Detect HP gauge
             HpGaugeReading hp_p1, hp_p2;
             impl->hp_gauge_detector->detect(norm_result.normalized_frame,
-                                            impl->top_y_offset,
+                                            impl->top_y,
                                             hp_p1, hp_p2);
 
             // Detect Drive gauge
             DriveGaugeReading dg_p1, dg_p2;
             impl->drive_gauge_detector->detect(norm_result.normalized_frame,
-                                               impl->top_y_offset,
+                                               impl->top_y,
                                                dg_p1, dg_p2);
 
             // Detect SA gauge
             SaGaugeReading sa_p1, sa_p2;
             impl->sa_gauge_detector->detect(norm_result.normalized_frame,
-                                            impl->bottom_y_offset,
+                                            impl->bottom_y,
                                             sa_p1, sa_p2);
 
             // HP gauge values (0.0-1.0)

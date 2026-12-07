@@ -61,7 +61,7 @@ CATEGORIES = {
     "1": (
         "anchor",
         [
-            "upper_timer_top_edge",
+            "upper_timer",
             "upper_p1_full_hp",
             "upper_p2_full_hp",
             "upper_p1_full_drive",
