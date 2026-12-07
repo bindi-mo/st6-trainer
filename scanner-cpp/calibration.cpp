@@ -215,62 +215,6 @@ AnchorMatch Calibration::match_anchor(const cv::Mat &frame, const cv::Mat &ancho
     return result;
 }
 
-bool Calibration::compute_consensus(const std::vector<AnchorMatch> &matches,
-                                    int &consensus_offset, double &consensus_confidence)
-{
-    std::vector<int> accepted_offsets;
-    double total_confidence = 0.0;
-
-    for (const auto &m : matches)
-    {
-        if (m.accepted)
-        {
-            accepted_offsets.push_back(m.y_offset);
-            total_confidence += m.confidence;
-        }
-    }
-
-    if (accepted_offsets.empty())
-    {
-        std::cerr << "[Calibration] No accepted anchor matches for consensus" << std::endl;
-        return false;
-    }
-
-    // Compute median
-    std::sort(accepted_offsets.begin(), accepted_offsets.end());
-    int median = accepted_offsets[accepted_offsets.size() / 2];
-
-    // Filter outliers (>2px from median)
-    std::vector<int> filtered_offsets;
-    for (int offset : accepted_offsets)
-    {
-        if (std::abs(offset - median) <= config_.consensus_vote_window_px)
-        {
-            filtered_offsets.push_back(offset);
-        }
-    }
-
-    // Check survival rate
-    double survival_rate = static_cast<double>(filtered_offsets.size()) / accepted_offsets.size();
-    if (survival_rate < config_.consensus_survival_min)
-    {
-        std::cerr << "[Calibration] Consensus survival rate " << survival_rate
-                  << " < " << config_.consensus_survival_min << std::endl;
-        return false;
-    }
-
-    // Recompute median from filtered set
-    std::sort(filtered_offsets.begin(), filtered_offsets.end());
-    consensus_offset = filtered_offsets[filtered_offsets.size() / 2];
-    consensus_confidence = total_confidence / matches.size();
-
-    std::cout << "[Calibration] Consensus: offset=" << consensus_offset
-              << " confidence=" << consensus_confidence
-              << " survival=" << survival_rate << std::endl;
-
-    return true;
-}
-
 CalibrationAnchorResult Calibration::calibrate_upper(const cv::Mat &frame)
 {
     CalibrationAnchorResult result;

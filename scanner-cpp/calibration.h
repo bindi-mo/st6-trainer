@@ -73,10 +73,6 @@ private:
                             int band_y_start, int band_y_end,
                             int x_start = 0, int x_end = -1,
                             bool use_edge_matching = false);
-
-    // Compute consensus from multiple anchor matches
-    bool compute_consensus(const std::vector<AnchorMatch>& matches,
-                          int& consensus_offset, double& consensus_confidence);
 };
 
 #endif // CALIBRATION_H
