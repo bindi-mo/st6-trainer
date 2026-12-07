@@ -156,7 +156,12 @@ bool CharNames::detect(const cv::Mat& frame, int top_y,
                 cv::Point min_loc, max_loc;
                 cv::minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
 
-                if (max_val > best_p2_conf && max_val > confidence_threshold)
+                // P2: match must be at the right edge (within 5px tolerance)
+                // so short templates (e.g. "mai") cannot match within longer text (e.g. "manon")
+                int match_right_edge = max_loc.x + resized_tmpl.cols;
+                int expected_right_edge = gray_roi_p2.cols;
+                if (std::abs(match_right_edge - expected_right_edge) <= 5 &&
+                    max_val > best_p2_conf && max_val > confidence_threshold)
                 {
                     best_p2_conf = max_val;
                     best_p2_name = ctmpl.name;
