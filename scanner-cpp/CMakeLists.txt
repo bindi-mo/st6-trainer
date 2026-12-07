@@ -28,6 +28,7 @@ set(OpenCV_INSTALL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/opencv-build/install")
 add_library(st6_scanner SHARED
     scanner.cpp
     calibration.cpp
+    char_names.cpp
     raster_normalizer.cpp
     input_tracker.cpp
     sa_gauge.cpp

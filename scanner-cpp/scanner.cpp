@@ -1,5 +1,6 @@
 #include "scanner_api.h"
 #include "calibration.h"
+#include "char_names.h"
 #include "raster_normalizer.h"
 #include "input_tracker.h"
 #include "gauge.h"
@@ -83,13 +84,6 @@ struct ScannerConfig
     string extractor_version = "0.1.0";
 };
 
-// Character name template entry
-struct CharNameTemplate
-{
-    string name;
-    Mat template_img;
-};
-
 // Internal scanner state
 struct ScannerImpl
 {
@@ -135,9 +129,8 @@ struct ScannerImpl
     bool has_first_frame;
     int round_start_frame;  // Frame number when fight.png was detected (round start)
 
-    // Character name templates (Phase 5)
-    vector<CharNameTemplate> char_templates;
-    bool char_templates_loaded;
+    // Character name detector (Phase 5)
+    unique_ptr<CharNames> char_names;
 
     // Round logo templates (Phase 5)
     vector<CharNameTemplate> round_logo_templates;
@@ -168,8 +161,6 @@ struct ScannerImpl
     bool character_names_detected;
     string detected_char_p1;
     string detected_char_p2;
-    int char_name_match_x_p1; // P1 match position within ROI (for debug save)
-    int char_name_match_x_p2; // P2 match position within ROI (for debug save)
 
     // Control type icon locations (for character name ROI calculation)
     cv::Point ctrl_icon_loc_p1;
@@ -203,8 +194,8 @@ struct ScannerImpl
                     input_tracker_initialized(false), input_frame_counter(0),
                     gauge_detectors_initialized(false),
                     frame_meter_detector_initialized(false),
-                    char_templates_loaded(false),
                     round_logo_templates_loaded(false),
+                    char_names(make_unique<CharNames>()),
                     current_round_state(RoundState::WAIT_FIGHT_LOGO),
                     match_ended(false),
                     prev_hp_p1(1.0), prev_hp_p2(1.0),
@@ -214,8 +205,6 @@ struct ScannerImpl
                     character_names_detected(false),
                     detected_char_p1(""),
                     detected_char_p2(""),
-                    char_name_match_x_p1(0),
-                    char_name_match_x_p2(0),
                     round_start_frame(0),
                     calibration_frames(0),
                     pending_char_p1(""),
@@ -379,40 +368,6 @@ struct ScannerImpl
 
         cout << "[Scanner] Config parsed: " << config.canonical_width << "x" << config.canonical_height
              << " fps=" << config.fps << endl;
-    }
-
-    // Load character name templates from names/ directory (Phase 5)
-    void load_char_name_templates()
-    {
-        if (char_templates_loaded)
-            return;
-
-        namespace fs = std::filesystem;
-        fs::path names_dir = fs::path(template_pack_path) / "names";
-        if (!fs::exists(names_dir))
-        {
-            cout << "[Scanner] Character names directory not found: " << names_dir << endl;
-            char_templates_loaded = true;
-            return;
-        }
-
-        for (const auto &entry : fs::directory_iterator(names_dir))
-        {
-            if (entry.path().extension() == ".png")
-            {
-                Mat tmpl = imread(entry.path().string(), IMREAD_COLOR);
-                if (!tmpl.empty())
-                {
-                    CharNameTemplate ctmpl;
-                    ctmpl.name = entry.path().stem().string();
-                    ctmpl.template_img = tmpl;
-                    char_templates.push_back(move(ctmpl));
-                }
-            }
-        }
-
-        char_templates_loaded = true;
-        cout << "[Scanner] Loaded " << char_templates.size() << " character name templates" << endl;
     }
 
     // Load round-related logo templates from templates/round_logos/ directory (Phase 5)
@@ -849,59 +804,6 @@ struct ScannerImpl
         return false;
     }
 
-    // Match character name against templates (Phase 5)
-    string match_character_name(const Mat &frame, int x_start, int x_end, int y_start, int y_end)
-    {
-        if (char_templates.empty())
-            return "";
-
-        Mat roi = frame.rowRange(y_start, y_end).colRange(x_start, x_end);
-        if (roi.empty())
-            return "";
-
-        Mat gray_roi;
-        if (roi.channels() == 3)
-            cvtColor(roi, gray_roi, COLOR_BGR2GRAY);
-        else
-            gray_roi = roi.clone();
-
-        string best_name;
-        double best_conf = 0.0;
-
-        for (const auto &ctmpl : char_templates)
-        {
-            Mat gray_tmpl;
-            if (ctmpl.template_img.channels() == 3)
-                cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
-            else
-                gray_tmpl = ctmpl.template_img.clone();
-
-            // Resize template to match ROI height
-            double scale = static_cast<double>(gray_roi.rows) / static_cast<double>(gray_tmpl.rows);
-            Mat resized_tmpl;
-            resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
-
-            if (resized_tmpl.cols > gray_roi.cols || resized_tmpl.rows > gray_roi.rows)
-                continue;
-
-            Mat result;
-            matchTemplate(gray_roi, resized_tmpl, result, TM_CCOEFF_NORMED);
-            double min_val, max_val;
-            Point min_loc, max_loc;
-            minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
-
-            // cout << "[Scanner] match_character_name: template=" << ctmpl.name << " conf=" << max_val << endl;
-
-            if (max_val > best_conf && max_val > 0.10)
-            {
-                best_conf = max_val;
-                best_name = ctmpl.name;
-            }
-        }
-
-        return best_name;
-    }
-
     // Detect Y offsets from real gauge positions (Phase 5)
     // Scans the first valid frame to find the actual Y positions of HP and SA gauges
     // Perform calibration on first frame
@@ -1055,7 +957,7 @@ struct ScannerImpl
         lower_confidence = lower_result.lower_confidence;
 
         // Phase 5: Load character name templates
-        load_char_name_templates();
+        char_names->load_templates(template_pack_path);
 
         // Phase 5: Load round logo templates
         load_round_logo_templates();
@@ -1224,132 +1126,6 @@ extern "C"
         return true;
     }
 
-    // Helper: Detect character names
-    static bool detect_char_names(ScannerImpl *impl, const Mat &frame, int top_y, string &char_p1, string &char_p2, double &conf_p1, double &conf_p2)
-    {
-        impl->load_char_name_templates();
-        if (impl->char_templates.empty())
-        {
-            return false;
-        }
-
-        // P1: left side
-        int anchor_x = hud_offset::TIMER_TOP_X;
-        int anchor_y = top_y;
-        int char_p1_x_start = std::max(0, anchor_x + hud_offset::CHAR_NAME_P1_X);
-        int char_p1_y_start = std::max(0, anchor_y + hud_offset::CHAR_NAME_Y);
-        int char_p1_y_end = std::min(frame.rows, char_p1_y_start + 20);
-
-        // P2: right side (right-aligned)
-        int char_p2_y_start = char_p1_y_start;
-        int char_p2_y_end = char_p1_y_end;
-
-        string best_p2_name;
-        double best_p2_conf = 0.0;
-
-        for (const auto &ctmpl : impl->char_templates)
-        {
-            Mat gray_tmpl;
-            if (ctmpl.template_img.channels() == 3)
-                cvtColor(ctmpl.template_img, gray_tmpl, COLOR_BGR2GRAY);
-            else
-                gray_tmpl = ctmpl.template_img.clone();
-
-            // Use template width (scaled to ROI height) for dynamic ROI width
-            // ROI must be at least as wide as the template to allow matching
-            int tmpl_w = gray_tmpl.cols;
-            int tmpl_h = gray_tmpl.rows;
-            int roi_h = char_p1_y_end - char_p1_y_start;
-            double scale = static_cast<double>(roi_h) / static_cast<double>(tmpl_h);
-            int scaled_tmpl_w = static_cast<int>(tmpl_w * scale);
-
-            // ROI width: 192px for positioning slack, but verify match location
-            // is at the expected edge so short templates (e.g. "ed") cannot
-            // match within longer text (e.g. "ken")
-            int roi_w = 192;
-
-            // P1: ROI width covers template width with slack for positioning
-            int char_p1_x_end = std::min(frame.cols, char_p1_x_start + roi_w);
-
-            // P1
-            Mat roi_p1 = frame.rowRange(char_p1_y_start, char_p1_y_end).colRange(char_p1_x_start, char_p1_x_end);
-            if (!roi_p1.empty())
-            {
-                Mat gray_roi_p1;
-                if (roi_p1.channels() == 3)
-                    cvtColor(roi_p1, gray_roi_p1, COLOR_BGR2GRAY);
-                else
-                    gray_roi_p1 = roi_p1.clone();
-
-                Mat resized_tmpl;
-                resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
-
-                if (resized_tmpl.cols <= gray_roi_p1.cols && resized_tmpl.rows <= gray_roi_p1.rows)
-                {
-                    Mat result;
-                    matchTemplate(gray_roi_p1, resized_tmpl, result, TM_CCOEFF_NORMED);
-                    double min_val, max_val;
-                    Point min_loc, max_loc;
-                    minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
-
-                    // P1: match must be at the left edge (within 5px tolerance)
-                    // so short templates cannot match within longer text
-                    int match_x = max_loc.x;
-                    int expected_x = 0;
-                    if (std::abs(match_x - expected_x) <= 5 &&
-                        max_val > conf_p1 && max_val > impl->config.char_name_confidence_threshold)
-                    {
-                        conf_p1 = max_val;
-                        char_p1 = ctmpl.name;
-                        impl->char_name_match_x_p1 = char_p1_x_start + match_x;
-                    }
-                }
-            }
-
-            // P2: right-aligned (anchor_x + CHAR_NAME_P2_RIGHT を右端基準にする)
-            // 右端揃えなので、テンプレート幅で右端からROIを取る
-            int p2_x_end = anchor_x + hud_offset::CHAR_NAME_P2_RIGHT;
-            int p2_x_start = std::max(0, p2_x_end - roi_w);
-
-            Mat roi_p2 = frame.rowRange(char_p2_y_start, char_p2_y_end).colRange(p2_x_start, p2_x_end);
-            if (!roi_p2.empty())
-            {
-                Mat gray_roi_p2;
-                if (roi_p2.channels() == 3)
-                    cvtColor(roi_p2, gray_roi_p2, COLOR_BGR2GRAY);
-                else
-                    gray_roi_p2 = roi_p2.clone();
-
-                Mat resized_tmpl;
-                resize(gray_tmpl, resized_tmpl, Size(), scale, scale, INTER_AREA);
-
-                if (resized_tmpl.cols <= gray_roi_p2.cols && resized_tmpl.rows <= gray_roi_p2.rows)
-                {
-                    Mat result;
-                    matchTemplate(gray_roi_p2, resized_tmpl, result, TM_CCOEFF_NORMED);
-                    double min_val, max_val;
-                    Point min_loc, max_loc;
-                    minMaxLoc(result, &min_val, &max_val, &min_loc, &max_loc);
-
-                    if (max_val > best_p2_conf && max_val > impl->config.char_name_confidence_threshold)
-                    {
-                        best_p2_conf = max_val;
-                        best_p2_name = ctmpl.name;
-                        impl->char_name_match_x_p2 = p2_x_start + max_loc.x;
-                    }
-                }
-            }
-        }
-
-        if (!best_p2_name.empty())
-        {
-            char_p2 = best_p2_name;
-            conf_p2 = best_p2_conf;
-        }
-
-        return !char_p1.empty() && !char_p2.empty();
-    }
-
     // Helper: Detect control types
     static bool detect_control_types(ScannerImpl *impl, const Mat &frame, int top_y, string &ctrl_p1, string &ctrl_p2, double &conf_p1, double &conf_p2)
     {
@@ -1422,9 +1198,6 @@ extern "C"
     static void save_roi_image(const Mat &normalized, const string &out_dir,
                                const string &type, const string &player, int frame_number,
                                int x, int y, int w, int h);
-    static void save_char_name_roi_image(const Mat &normalized, const string &out_dir,
-                                         const string &player, int frame_number,
-                                         int x, int y, int w, int h);
 
     // Helper: save a single ROI image with bounds check
     static void save_roi_image(const Mat &normalized, const string &out_dir,
@@ -1437,21 +1210,6 @@ extern "C"
             roi.y + roi.height <= normalized.rows)
         {
             string path = out_dir + "\\" + type + "_" + player + "_f" + to_string(frame_number) + ".png";
-            imwrite(path, normalized(roi));
-        }
-    }
-
-    // Helper: save character name ROI image with bounds check
-    static void save_char_name_roi_image(const Mat &normalized, const string &out_dir,
-                                         const string &player, int frame_number,
-                                         int x, int y, int w, int h)
-    {
-        Rect roi(x, y, w, h);
-        if (roi.x >= 0 && roi.y >= 0 &&
-            roi.x + roi.width <= normalized.cols &&
-            roi.y + roi.height <= normalized.rows)
-        {
-            string path = out_dir + "\\char_name_" + player + "_f" + to_string(frame_number) + ".png";
             imwrite(path, normalized(roi));
         }
     }
@@ -1472,6 +1230,9 @@ extern "C"
             impl->input_tracker_initialized = true;
             cout << "[Scanner] Input tracker initialized for calibration" << endl;
         }
+
+        // Load character name templates before detection loop
+        impl->char_names->load_templates(impl->template_pack_path);
 
         Mat frame = impl->first_frame.clone();
         int stable_frame = -1;
@@ -1501,10 +1262,6 @@ extern "C"
                 impl->current_frame++;
             }
 
-            // Reset match positions for this frame
-            impl->char_name_match_x_p1 = 0;
-            impl->char_name_match_x_p2 = 0;
-
             // Detect all items in parallel
             int top_y = 0, bottom_y = 0;
             double upper_conf = 0.0, lower_conf = 0.0;
@@ -1515,7 +1272,8 @@ extern "C"
 
             int timer_x = 0;
             bool anchors_ok = detect_all_anchors(impl, frame, top_y, bottom_y, timer_x, upper_conf, lower_conf);
-            bool chars_ok = detect_char_names(impl, frame, top_y, char_p1, char_p2, char_conf_p1, char_conf_p2);
+            bool chars_ok = impl->char_names->detect(frame, top_y, char_p1, char_p2, char_conf_p1, char_conf_p2,
+                                                     impl->config.char_name_confidence_threshold);
             bool ctrls_ok = detect_control_types(impl, frame, top_y, ctrl_p1, ctrl_p2, ctrl_conf_p1, ctrl_conf_p2);
 
 #ifdef SCANNER_DEBUG
@@ -1525,11 +1283,11 @@ extern "C"
                 int frame_number = impl->current_frame;
 
                 // P1 character name ROI - use exact match position and template's actual size
-                int char_p1_x_start = impl->char_name_match_x_p1;
+                int char_p1_x_start = impl->char_names->match_x_p1();
                 int char_p1_y_start = top_y + hud_offset::CHAR_NAME_Y;
                 int char_name_w_p1 = 192;
                 int char_name_h_p1 = 20;
-                for (const auto &ctmpl : impl->char_templates)
+                for (const auto &ctmpl : impl->char_names->templates())
                 {
                     if (ctmpl.name == char_p1)
                     {
@@ -1539,15 +1297,15 @@ extern "C"
                     }
                 }
 
-                save_char_name_roi_image(frame, out_dir, "p1", frame_number,
-                                         char_p1_x_start, char_p1_y_start, char_name_w_p1, char_name_h_p1);
+                CharNames::save_roi_image(frame, out_dir, "p1", frame_number,
+                                          char_p1_x_start, char_p1_y_start, char_name_w_p1, char_name_h_p1);
 
                 // P2 character name ROI (right-aligned) - use exact match position and template's actual size
-                int char_p2_x_start = impl->char_name_match_x_p2;
+                int char_p2_x_start = impl->char_names->match_x_p2();
                 int char_p2_y_start = char_p1_y_start;
                 int char_name_w_p2 = 192;
                 int char_name_h_p2 = 20;
-                for (const auto &ctmpl : impl->char_templates)
+                for (const auto &ctmpl : impl->char_names->templates())
                 {
                     if (ctmpl.name == char_p2)
                     {
@@ -1557,8 +1315,8 @@ extern "C"
                     }
                 }
 
-                save_char_name_roi_image(frame, out_dir, "p2", frame_number,
-                                         char_p2_x_start, char_p2_y_start, char_name_w_p2, char_name_h_p2);
+                CharNames::save_roi_image(frame, out_dir, "p2", frame_number,
+                                          char_p2_x_start, char_p2_y_start, char_name_w_p2, char_name_h_p2);
             }
 #endif
 
@@ -1579,9 +1337,9 @@ extern "C"
                     impl->character_names_detected = true;
 
                     cout << "[Scanner] Calibration stable at frame " << stable_frame << endl;
-                    cout << "[Scanner]   top_y=" << top_y << " bottom_y=" << bottom_y << endl;
-                    cout << "[Scanner]   char_p1=" << char_p1 << " (conf=" << char_conf_p1 << ") char_p2=" << char_p2 << " (conf=" << char_conf_p2 << ")" << endl;
-                    cout << "[Scanner]   ctrl_p1=" << ctrl_p1 << " (conf=" << ctrl_conf_p1 << ") ctrl_p2=" << ctrl_p2 << " (conf=" << ctrl_conf_p2 << ")" << endl;
+                    cout << "[Scanner]   top_y="   << top_y   << " (conf=" << upper_conf << ") bottom_y="  << bottom_y << " (conf=" << lower_conf   << ")" << endl;
+                    cout << "[Scanner]   char_p1=" << char_p1 << " (conf=" << char_conf_p1 << ") char_p2=" << char_p2  << " (conf=" << char_conf_p2 << ")" << endl;
+                    cout << "[Scanner]   ctrl_p1=" << ctrl_p1 << " (conf=" << ctrl_conf_p1 << ") ctrl_p2=" << ctrl_p2  << " (conf=" << ctrl_conf_p2 << ")" << endl;
                     break;
                 }
             }
@@ -1664,7 +1422,7 @@ extern "C"
         impl->calibration_done = true;
 
         // Load templates needed for detection
-        impl->load_char_name_templates();
+        impl->char_names->load_templates(impl->template_pack_path);
         impl->load_round_logo_templates();
 
         // Initialize input tracker with calibrated anchor
