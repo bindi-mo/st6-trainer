@@ -397,8 +397,11 @@ def draw_status_bar(img):
                 f"Language: {cur} ({S.locale_idx + 1}/{len(locales)}) [L/Shift+L]"
             )
         if S.name_idx < len(S.current_names):
+            next_names = S.current_names[S.name_idx]
+            if S.current_category == "names":
+                next_names = next_names.upper()
             parts.append(
-                f"Next: {S.current_names[S.name_idx]} ({S.name_idx + 1}/{len(S.current_names)})"
+                f"Next: {next_names} ({S.name_idx + 1}/{len(S.current_names)})"
             )
         else:
             parts.append("Complete!")
@@ -685,16 +688,15 @@ def start_seek(tf):
 
 
 # ===== ファイル選択 =====
-def select_video_file():
+def select_video_file(initialdir=None):
     fp = filedialog.askopenfilename(
         title="Select Replay Video",
         filetypes=[
             ("Video files", "*.mkv *.mp4 *.avi *.mov"),
             ("All files", "*.*"),
         ],
-        initialdir=str(DEFAULT_VIDEO_PATH)
-        if DEFAULT_VIDEO_PATH.exists()
-        else str(Path.home()),
+        initialdir=initialdir
+        or (str(DEFAULT_VIDEO_PATH) if DEFAULT_VIDEO_PATH.exists() else str(Path.home())),
     )
     return Path(fp) if fp else None
 
@@ -743,8 +745,28 @@ def main():
     cv2.imshow(WND_NAME, make_placeholder("Select a video file..."))
     cv2.waitKey(1)  # ウィンドウ存在確定
 
-    # 2. ウィンドウ表示後にファイル選択ダイアログを出す
-    vp = select_video_file()
+    # 2. 動画パスを決定（第1引数がフォルダならそこから動画を選択、なければファイル選択ダイアログ）
+    vp = None
+    if len(sys.argv) > 1:
+        arg_path = Path(sys.argv[1])
+        if arg_path.is_dir():
+            videos = sorted(
+                p
+                for p in arg_path.iterdir()
+                if p.suffix.lower() in {".mkv", ".mp4", ".avi", ".mov"}
+            )
+            if not videos:
+                print(f"No video files found in {arg_path}")
+                cv2.destroyAllWindows()
+                return
+            if len(videos) == 1:
+                vp = videos[0]
+            else:
+                vp = select_video_file(initialdir=str(arg_path))
+        else:
+            vp = arg_path
+    if vp is None:
+        vp = select_video_file()
     if vp is None or not vp.exists():
         print("No video selected or not found.")
         cv2.destroyAllWindows()
