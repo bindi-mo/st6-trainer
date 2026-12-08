@@ -281,40 +281,31 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
     const int p1_sa_x = 147;
     const int p1_sa_y_initial = hud_offset::SA_GAUGE_Y;
 
-    // Try template matching first (P1 SA bracket at screen left edge)
-    if (!lower_templates_.empty())
+    // Try template matching with lower_sa_number_0.png (SA number "0" template)
+    // 数字「0」のテンプレートで位置を探し、そこから SA ゲージの Y 座標を求める
+    // SA_GAUGE_Y (987) は使わず、SA_NUMBER_Y (-22) オフセットを使用
     {
-        int band_y_start = static_cast<int>(config_.lower_band_y_end * canonical_height);
-        int band_y_end = p1_sa_y_initial + lower_templates_[0].rows + 10;
-
-        // Search only around P1 SA gauge x position
-        int p1_sa_x_start = p1_sa_x;
-        int p1_sa_x_end = p1_sa_x + lower_templates_[0].cols;
-
-        // Search for approximate position using edge matching (correlation peak deviates from template top-left)
-        AnchorMatch m = match_anchor(frame, lower_templates_[0], band_y_start, band_y_end,
-                                     p1_sa_x_start, p1_sa_x_end,
-                                     true); // エッジマッチング
-
-        // For lower anchors (SA brackets at screen edges), relax dx check
-        // since they are positioned at left/right edges, not center
-        // Gauge interior is hollow, so lower confidence threshold
-        m.accepted = m.confidence >= 0.20;
-
-        if (m.accepted)
+        // lower_sa_number_0.png を読み込み
+        std::string number_template_path = template_pack_path_ + "/anchor/lower_sa_number_0.png";
+        cv::Mat number_template = cv::imread(number_template_path, cv::IMREAD_GRAYSCALE);
+        if (number_template.empty())
         {
-            // Bottom-up approach:
-            // With template cut from bottom edge part of template (bottom 8 rows),
-            // directly identify the actual bottom edge position of the frame on the frame
-            int edge_template_rows = std::min(8, lower_templates_[0].rows);
-            cv::Mat edge_template = lower_templates_[0].rowRange(
-                lower_templates_[0].rows - edge_template_rows,
-                lower_templates_[0].rows).clone();
+            std::cerr << "[Calibration] Failed to load lower_sa_number_0.png: " << number_template_path << std::endl;
+        }
+        else
+        {
+            if (number_template.type() != CV_8UC1)
+            {
+                number_template.convertTo(number_template, CV_8UC1);
+            }
 
-            // Use area around approximate position as search band (search centered on bottom edge)
-            int approx_bottom = band_y_start + m.max_loc.y;
-            int search_top = std::max(band_y_start, approx_bottom - 30);
-            int search_bottom = std::min(band_y_end, approx_bottom + 30);
+            // band_y_start=SA_NUMBER_Y (963) から band_y_end=540 まで上方向へスキャン
+            int band_y_start = hud_offset::SA_NUMBER_Y;
+            int band_y_end = 540;
+
+            // Search only around P1 SA gauge x position (x=81 からテンプレート幅分)
+            int p1_sa_x_start = 81;
+            int p1_sa_x_end = p1_sa_x_start + number_template.cols;
 
             // Convert frame to grayscale
             cv::Mat frame_gray;
@@ -327,28 +318,54 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
                 frame_gray = frame.clone();
             }
 
-            // Cut out search band and template match (bottom edge only)
-            cv::Mat search_band = frame_gray.rowRange(search_top, search_bottom)
-                                      .colRange(p1_sa_x_start, p1_sa_x_end);
-            cv::Mat edge_result;
-            cv::matchTemplate(search_band, edge_template, edge_result, cv::TM_CCOEFF_NORMED);
+            // y=963 から上方向へスキャンして数字「0」テンプレートをマッチング
+            int scan_start_y = band_y_start;
+            int scan_end_y = band_y_end;
+            int best_y = -1;
+            double best_val = 0.0;
 
-            double min_val, max_val;
-            cv::Point min_loc, max_loc;
-            cv::minMaxLoc(edge_result, &min_val, &max_val, &min_loc, &max_loc);
+            for (int y = scan_start_y; y >= scan_end_y; y--)
+            {
+                if (y + number_template.rows > band_y_start + number_template.rows)
+                    continue;
 
-            // Subtract template height from bottom edge position to get top edge position (SA gauge Y coordinate)
-            int bottom_edge_y = search_top + max_loc.y;
+                cv::Mat search_band = frame_gray.rowRange(y, y + number_template.rows)
+                                          .colRange(p1_sa_x_start, p1_sa_x_end);
+                cv::Mat result_map;
+                cv::matchTemplate(search_band, number_template, result_map, cv::TM_CCOEFF_NORMED);
 
-            result.bottom_y = bottom_edge_y - lower_templates_[0].rows;
-            result.lower_success = true;
-            result.lower_confidence = m.confidence;
+                double min_val, max_val;
+                cv::Point min_loc, max_loc;
+                cv::minMaxLoc(result_map, &min_val, &max_val, &min_loc, &max_loc);
 
-            result.notes.push_back("[Calibration] Lower HUD calibrated: bottom_y=" +
-                                   std::to_string(result.bottom_y) +
-                                   " confidence=" + std::to_string(result.lower_confidence));
+                if (max_val > best_val)
+                {
+                    best_val = max_val;
+                    best_y = y;
+                }
+            }
 
-            return result;
+            if (best_y >= 0 && best_val >= 0.05)
+            {
+                // 数字「0」の位置から SA_GAUGE_Y オフセットを引いて SA ゲージの Y 座標を得る
+                int bottom_y = best_y + hud_offset::SA_GAUGE_Y;
+
+                result.bottom_y = bottom_y;
+                result.lower_success = true;
+                result.lower_confidence = best_val;
+
+                result.notes.push_back("[Calibration] Lower HUD calibrated (SA number 0): bottom_y=" +
+                                    std::to_string(result.bottom_y) +
+                                    " confidence=" + std::to_string(result.lower_confidence));
+
+                return result;
+            }
+            else
+            {
+                std::cout << "[DEBUG calibrate_lower] No match found in scan range "
+                          << scan_end_y << "-" << scan_start_y
+                          << " best_val=" << best_val << std::endl;
+            }
         }
     }
 

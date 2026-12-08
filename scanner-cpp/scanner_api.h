@@ -154,7 +154,7 @@ extern "C"
     typedef struct
     {
         int timer_y;
-        int sa_y;
+        int sa_number_y;
         int timer_x_offset_px;               // Horizontal offset of timer template top-left from expected X=912
         char detected_char_p1[32];
         char detected_char_p2[32];

@@ -19,8 +19,8 @@ namespace hud_offset {
     constexpr int CHAR_NAME_P1_X = -896;   // キャラ名 P1 Xオフセット
     constexpr int CHAR_NAME_P2_RIGHT = 993; // キャラ名 P2 右端Xオフセット
     constexpr int CHAR_NAME_Y = -18;       // キャラ名 Yオフセット
-    constexpr int SA_GAUGE_Y = 987;        // SAゲージ Y座標 (絶対座標、1080基準)
-    constexpr int SA_NUMBER_Y = -22;       // SAゲージ オフセット
+    constexpr int SA_NUMBER_Y = 963;       // SA数字「0」の初期Y座標 (絶対座標、1080基準)
+    constexpr int SA_GAUGE_Y = 24;         // SAゲージ Yオフセット（数字「0」から +24 が SA ゲージ左上）
     constexpr int FRAME_METER_Y = 799;     // フレームメーター Y座標 (絶対座標)
 }
 

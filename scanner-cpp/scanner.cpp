@@ -1063,8 +1063,12 @@ extern "C"
             return false;
         }
 
-        // Seek to fight frame
-        impl->cap.set(CAP_PROP_POS_FRAMES, detected_round_start_frame);
+        // fight.png 検出後、80フレーム進んで実際の開始フレームとする
+        // それまで演出があり、キー入力を受け付けない
+        int actual_start_frame = detected_round_start_frame + 80;
+
+        // 実際の開始フレームでキャリブレーションを実行
+        impl->cap.set(CAP_PROP_POS_FRAMES, actual_start_frame);
         if (!impl->cap.read(frame) || frame.empty())
         {
             g_last_error = "Failed to read round start frame";
@@ -1073,8 +1077,8 @@ extern "C"
 
         impl->first_frame = frame.clone();
         impl->has_first_frame = true;
-        impl->current_frame = detected_round_start_frame;
-        impl->round_start_frame = detected_round_start_frame;  // Store the fight.png detection frame
+        impl->current_frame = actual_start_frame;
+        impl->round_start_frame = actual_start_frame;  // 実際の開始フレームを記録
 
         // Initialize round state
         impl->round_index = 1;
@@ -1411,7 +1415,7 @@ extern "C"
         // canonical HUD anchors (TIMER_TOP_Y / SA_GAUGE_Y), so the adjustment
         // is the offset itself (down for the timer, up for the SA gauge).
         impl->current_calibration_result.timer_y = std::max(hud_offset::TIMER_TOP_Y, impl->top_y);
-        impl->current_calibration_result.sa_y = std::min(hud_offset::SA_GAUGE_Y, impl->bottom_y);
+        impl->current_calibration_result.sa_number_y = std::min(hud_offset::SA_NUMBER_Y, impl->bottom_y);
         snprintf(impl->current_calibration_result.detected_char_p1, sizeof(impl->current_calibration_result.detected_char_p1), "%s", impl->detected_char_p1.c_str());
         snprintf(impl->current_calibration_result.detected_char_p2, sizeof(impl->current_calibration_result.detected_char_p2), "%s", impl->detected_char_p2.c_str());
         snprintf(impl->current_calibration_result.detected_control_type_p1, sizeof(impl->current_calibration_result.detected_control_type_p1), "%s", impl->pending_control_type_p1.c_str());
@@ -1511,7 +1515,7 @@ extern "C"
         }
 
         cout << "[Scanner] Calibration complete: timer_y=" << impl->current_calibration_result.timer_y
-             << " sa_y=" << impl->current_calibration_result.sa_y
+             << " sa_number_y=" << impl->current_calibration_result.sa_number_y
              << ", top_y=" << impl->top_y
              << ", bottom_y=" << impl->bottom_y << ")" << endl;
 
