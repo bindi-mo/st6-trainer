@@ -14,27 +14,32 @@
  */
 // Global state for callbacks (avoid lambda capture issues with C function pointers)
 static int g_frame_count = 0;
+static int g_round1_start_frame = 0;
+static int g_round_start_frame = 0;
 
 static void on_frame_cb(const FrameTelemetryNew* tel, const InputEventNew* inp, const MoveEventNew* mov, void* ctx) {
     g_frame_count++;
-    if (g_frame_count <= 3) {
-        std::cout << "[Test Smoke] Frame " << tel->frame_number
-                  << " round=" << tel->round_index
-                  << " hp_p1=" << tel->hp_p1 << " hp_p2=" << tel->hp_p2
-                  << " drive_p1=" << tel->drive_p1 << " drive_p2=" << tel->drive_p2
-                  << " sa_p1=" << tel->sa_p1 << " sa_p2=" << tel->sa_p2 << std::endl;
+    if (g_frame_count % 60 == 0) {
+        int elapsed_frames = tel->frame_number - g_round_start_frame;
+        int elapsed_seconds = elapsed_frames / 60;
+        int remaining_time = 99 - elapsed_seconds;
+        if (remaining_time < 0) remaining_time = 0;
+
+        std::printf("[Test] %4dF (%3ds): P1(HP=%.2f, SA=%d(%.2f), DG=%.1f, BO=%d), P2(HP=%.2f, SA=%d(%.2f), DG=%.1f, BO=%d)\n",
+                    tel->frame_number, remaining_time,
+                    tel->hp_p1, tel->sa_p1, tel->sa_bar_p1, tel->drive_p1, tel->burnout_p1,
+                    tel->hp_p2, tel->sa_p2, tel->sa_bar_p2, tel->drive_p2, tel->burnout_p2);
     }
 }
 
 static void on_round_start_cb(int round_index, const CalibrationResult* calib, void* ctx) {
-    std::cout << "[Test Smoke] Round " << round_index << " started";
-    if (calib && calib->calibration_done) {
-        std::cout << " [calibration done: char_p1=" << calib->detected_char_p1
-                  << " char_p2=" << calib->detected_char_p2
-                  << " ctrl_p1=" << calib->detected_control_type_p1
-                  << " ctrl_p2=" << calib->detected_control_type_p2 << "]";
+    if (round_index == 1) {
+        if (calib && calib->calibration_done) {
+            g_round_start_frame = calib->round_start_frame;
+        }
+    } else {
+        std::cout << "[Test] Round " << round_index <<  " started at frame " << g_round_start_frame << std::endl;
     }
-    std::cout << std::endl;
 }
 
 static void on_round_end_cb(int round_index, const RoundResult* result, void* ctx) {
@@ -82,7 +87,7 @@ int main(int argc, char* argv[])
     config.on_calib_failure = CALIB_ASK;
     config.frame_stride = 1;
     config.hud_redetect_interval = 60;
-    config.max_frames = 200; // Limit frames for smoke test
+    config.max_frames = 0;
 
     ScannerHandle handle = scanner_open(video_path, &config);
     if (!handle)
