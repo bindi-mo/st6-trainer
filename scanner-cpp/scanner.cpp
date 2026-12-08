@@ -1063,9 +1063,9 @@ extern "C"
             return false;
         }
 
-        // fight.png 検出後、80フレーム進んで実際の開始フレームとする
-        // それまで演出があり、キー入力を受け付けない
-        int actual_start_frame = detected_round_start_frame + 80;
+        // fight.png 検出後、演出があり実際の開始ではない。
+        // 76フレーム進んで実際の開始フレームとする
+        int actual_start_frame = detected_round_start_frame + 76;
 
         // 実際の開始フレームでキャリブレーションを実行
         impl->cap.set(CAP_PROP_POS_FRAMES, actual_start_frame);
