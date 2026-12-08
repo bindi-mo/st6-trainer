@@ -2069,12 +2069,7 @@ extern "C"
                     {
                         impl->scan_handlers->on_frame(&tel, &inp, &mov, impl->scan_ctx);
                     }
-#ifdef SCANNER_DEBUG
-                    if (impl->current_frame % 100 == 0)
-                    {
-                        cout << "[Scanner] Processing frame " << impl->current_frame << " (round " << impl->round_index << ")" << endl;
-                    }
-#endif
+
                     // Check for round end
                     string round_end_logo = impl->detect_round_end_logo(frame);
                     int frames_since_reset = impl->current_frame - impl->last_reset_frame;
@@ -2097,7 +2092,14 @@ extern "C"
 
                 case ScannerImpl::RoundState::WAIT_NEXT_OR_END:
                 {
-                    // Lightweight: logo detection only
+                    // ラウンド終了後、真っ黒フレームまでの間は処理をスキップして高速化
+                    // 真っ黒でないフレーム（演出・余韻の413フレームなど）はすべてスキップ
+                    if (!impl->skip_black_frame(frame))
+                    {
+                        continue;
+                    }
+
+                    // 真っ黒フレームのみ軽量ロゴ検出を実行
                     update_round_state_lightweight(impl, frame);
 
                     if (impl->match_ended)
