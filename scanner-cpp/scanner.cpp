@@ -40,8 +40,8 @@ struct ScannerConfig
 
     // Calibration
     CalibrationConfig calib_config = {
-        0.5, // upper_band_y_end
-        0.5, // lower_band_y_end
+        0.5,  // upper_band_y_end
+        0.5,  // lower_band_y_end
         32,   // search_x_tolerance_px
         0.60, // confidence_threshold (lowered from 0.90 for better template matching)
         0.10, // prominence_threshold
@@ -127,7 +127,7 @@ struct ScannerImpl
     // Frame buffer for calibration
     Mat first_frame;
     bool has_first_frame;
-    int round_start_frame;  // Frame number when fight.png was detected (round start)
+    int round_start_frame; // Frame number when fight.png was detected (round start)
 
     // Character name detector (Phase 5)
     unique_ptr<CharNames> char_names;
@@ -794,7 +794,7 @@ struct ScannerImpl
 
             // 実際のスキャンはラウンド開始フレーム（fight.png検出フレーム）から継続
             current_frame = detected_round_start_frame;
-            round_start_frame = detected_round_start_frame;  // Store the fight.png detection frame
+            round_start_frame = detected_round_start_frame; // Store the fight.png detection frame
 
             // ラウンド1開始として状態マシンを初期化（fight.pngは既に検出済み）
             round_index = 1;
@@ -973,7 +973,7 @@ extern "C"
         impl->first_frame = frame.clone();
         impl->has_first_frame = true;
         impl->current_frame = actual_start_frame;
-        impl->round_start_frame = actual_start_frame;  // 実際の開始フレームを記録
+        impl->round_start_frame = actual_start_frame; // 実際の開始フレームを記録
 
         // Initialize round state
         impl->round_index = 1;
@@ -1070,8 +1070,8 @@ extern "C"
         }
         if (lower_conf < impl->config.anchor_confidence_threshold)
         {
-            //impl->calib_notes.push_back("[Scanner] Quality gate failed: lower_conf=" + to_string(lower_conf) + " < " + to_string(impl->config.anchor_confidence_threshold));
-            //ok = false;
+            // impl->calib_notes.push_back("[Scanner] Quality gate failed: lower_conf=" + to_string(lower_conf) + " < " + to_string(impl->config.anchor_confidence_threshold));
+            // ok = false;
         }
         // Character names and control types are best-effort - not required for calibration
         if (char_conf_p1 < impl->config.char_name_confidence_threshold)
@@ -1236,9 +1236,9 @@ extern "C"
                     impl->character_names_detected = true;
 
                     cout << "[Scanner] Calibration stable at frame " << stable_frame << endl;
-                    cout << "[Scanner]   top_y="   << top_y   << " (conf=" << upper_conf << ") bottom_y="  << bottom_y << " (conf=" << lower_conf   << ")" << endl;
-                    cout << "[Scanner]   char_p1=" << char_p1 << " (conf=" << char_conf_p1 << ") char_p2=" << char_p2  << " (conf=" << char_conf_p2 << ")" << endl;
-                    cout << "[Scanner]   ctrl_p1=" << ctrl_p1 << " (conf=" << ctrl_conf_p1 << ") ctrl_p2=" << ctrl_p2  << " (conf=" << ctrl_conf_p2 << ")" << endl;
+                    cout << "[Scanner]   top_y=" << top_y << " (conf=" << upper_conf << ") bottom_y=" << bottom_y << " (conf=" << lower_conf << ")" << endl;
+                    cout << "[Scanner]   char_p1=" << char_p1 << " (conf=" << char_conf_p1 << ") char_p2=" << char_p2 << " (conf=" << char_conf_p2 << ")" << endl;
+                    cout << "[Scanner]   ctrl_p1=" << ctrl_p1 << " (conf=" << ctrl_conf_p1 << ") ctrl_p2=" << ctrl_p2 << " (conf=" << ctrl_conf_p2 << ")" << endl;
                     break;
                 }
             }
@@ -1399,6 +1399,10 @@ extern "C"
                 cout << "[Scanner] Gauge detector initialization failed" << endl;
             }
         }
+
+        // round_initialized を false に戻し、最初の update_round_state_lightweight() で
+        // FIGHTロゴ検出ロジックを通って確実に reset() が走るようにする
+        impl->round_initialized = false;
 
         // Initialize frame meter detector
         if (!impl->frame_meter_detector_initialized)
@@ -1627,7 +1631,8 @@ extern "C"
             int elapsed_frames = impl->current_frame - impl->round_start_frame;
             int elapsed_seconds = elapsed_frames / 60;
             int remaining_time = 99 - elapsed_seconds;
-            if (remaining_time < 0) remaining_time = 0;
+            if (remaining_time < 0)
+                remaining_time = 0;
             tel->remaining_time_sec = remaining_time;
 
             // SA gauge values (0-4, 4=CA)
