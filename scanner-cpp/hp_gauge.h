@@ -36,6 +36,9 @@ namespace st6
         // テンプレートから P1/P2 マスター画像を読み込み、満タン時のピクセル数を記録
         bool initialize(const std::string &template_pack_path);
 
+        // ラウンド開始時や試合リセット時に呼び出し、前回フレームのHP保持値を初期状態(-1.0)に戻す
+        void reset();
+
         // 正規化フレームからHPゲージを検出 (P1/P2 同時)
         // top_y: キャリブレーション由来の upper_timer Y 座標
         void detect(const cv::Mat &normalized_frame,

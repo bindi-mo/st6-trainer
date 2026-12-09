@@ -26,6 +26,14 @@ namespace st6
         config_ = cfg;
     }
 
+    void HpGaugeDetector::reset()
+    {
+        // 前フレームのHP保持値を未検出状態(-1.0)に戻し、
+        // ラウンド切り替わり等でHPが全回復した際に増加抑制フィルタでブロックされないようにする
+        p1_prev_value_ = -1.0;
+        p2_prev_value_ = -1.0;
+    }
+
     bool HpGaugeDetector::initialize(const std::string &template_pack_path)
     {
         // P1 マスター画像読み込み

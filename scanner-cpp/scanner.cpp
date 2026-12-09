@@ -1386,6 +1386,12 @@ extern "C"
             if (hp_ok && drive_ok)
             {
                 impl->gauge_detectors_initialized = true;
+                // キャリブレーション完了時（ラウンド開始フレーム）にHP/ドライブゲージ検出器をリセット
+                // これにより最初のフレームから正しく全回復(1.0/6.0)を検出できる
+                if (impl->hp_gauge_detector)
+                    impl->hp_gauge_detector->reset();
+                if (impl->drive_gauge_detector)
+                    impl->drive_gauge_detector->reset();
                 cout << "[Scanner] Gauge detectors (SA/HP/Drive) initialized" << endl;
             }
             else

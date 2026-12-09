@@ -148,6 +148,9 @@ public:
     int get_gauge_width() const { return config_.gauge_width; }
     int get_gauge_height() const { return config_.gauge_height; }
 
+    // ラウンド開始時等に内部状態をリセット（満タン状態に戻す）
+    void reset();
+
 private:
     // New algorithm implementation (color-independent luminance-based)
     std::unique_ptr<DriveGaugeDetectorImpl> p1_detector_;

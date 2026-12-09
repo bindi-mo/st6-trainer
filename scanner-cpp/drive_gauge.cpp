@@ -435,6 +435,13 @@ void DriveGaugeDetector::set_config(const DriveGaugeConfig &cfg)
     config_ = cfg;
 }
 
+// ラウンド開始時等に内部状態をリセット（満タン状態に戻す）
+void DriveGaugeDetector::reset()
+{
+    p1_detector_->resetCache(6.0);
+    p2_detector_->resetCache(6.0);
+}
+
 bool DriveGaugeDetector::initialize(const std::string &template_pack_path)
 {
     // Verify template directory exists (for compatibility with other modules)
