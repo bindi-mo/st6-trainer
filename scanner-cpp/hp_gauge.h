@@ -58,9 +58,6 @@ namespace st6
         cv::Size get_p2_gauge_size() const { return p2_gauge_size_; }
 
     private:
-        // P1/P2 別々の満タン時バー色ピクセル数
-        int p1_full_pixels_;
-        int p2_full_pixels_;
         cv::Size p1_gauge_size_;
         cv::Size p2_gauge_size_;
 
