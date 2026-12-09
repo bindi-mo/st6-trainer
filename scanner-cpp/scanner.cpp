@@ -1461,6 +1461,8 @@ extern "C"
                 impl->current_round_state = ScannerImpl::RoundState::IN_BATTLE;
                 if (impl->sa_gauge_detector)
                     impl->sa_gauge_detector->reset();
+                if (impl->hp_gauge_detector)
+                    impl->hp_gauge_detector->reset();
                 cout << "[Scanner] Fight logo detected at frame " << impl->current_frame
                      << " (round " << impl->round_index << " started)" << endl;
                 return true; // Round started
