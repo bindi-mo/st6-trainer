@@ -12,7 +12,7 @@ CharNames::CharNames()
 {
 }
 
-void CharNames::load_templates(const std::string& template_pack_path)
+void CharNames::load_templates(const std::string &template_pack_path)
 {
     if (char_templates_loaded_)
         return;
@@ -25,7 +25,7 @@ void CharNames::load_templates(const std::string& template_pack_path)
         return;
     }
 
-    for (const auto& entry : fs::directory_iterator(names_dir))
+    for (const auto &entry : fs::directory_iterator(names_dir))
     {
         if (entry.path().extension() == ".png")
         {
@@ -44,9 +44,9 @@ void CharNames::load_templates(const std::string& template_pack_path)
     std::cout << "[Scanner] Loaded " << char_templates_.size() << " character name templates" << std::endl;
 }
 
-bool CharNames::detect(const cv::Mat& frame, int top_y,
-                       std::string& char_p1, std::string& char_p2,
-                       double& conf_p1, double& conf_p2,
+bool CharNames::detect(const cv::Mat &frame, int top_y,
+                       std::string &char_p1, std::string &char_p2,
+                       double &conf_p1, double &conf_p2,
                        double confidence_threshold)
 {
     if (char_templates_.empty())
@@ -71,7 +71,7 @@ bool CharNames::detect(const cv::Mat& frame, int top_y,
     match_x_p1_ = 0;
     match_x_p2_ = 0;
 
-    for (const auto& ctmpl : char_templates_)
+    for (const auto &ctmpl : char_templates_)
     {
         cv::Mat gray_tmpl;
         if (ctmpl.template_img.channels() == 3)
@@ -180,7 +180,7 @@ bool CharNames::detect(const cv::Mat& frame, int top_y,
     return !char_p1.empty() && !char_p2.empty();
 }
 
-std::string CharNames::match(const cv::Mat& frame, int x_start, int x_end,
+std::string CharNames::match(const cv::Mat &frame, int x_start, int x_end,
                              int y_start, int y_end)
 {
     if (char_templates_.empty())
@@ -199,7 +199,7 @@ std::string CharNames::match(const cv::Mat& frame, int x_start, int x_end,
     std::string best_name;
     double best_conf = 0.0;
 
-    for (const auto& ctmpl : char_templates_)
+    for (const auto &ctmpl : char_templates_)
     {
         cv::Mat gray_tmpl;
         if (ctmpl.template_img.channels() == 3)

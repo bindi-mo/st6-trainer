@@ -355,8 +355,8 @@ CalibrationAnchorResult Calibration::calibrate_lower(const cv::Mat &frame)
                 result.lower_confidence = best_val;
 
                 result.notes.push_back("[Calibration] Lower HUD calibrated (SA number 0): bottom_y=" +
-                                    std::to_string(result.bottom_y) +
-                                    " confidence=" + std::to_string(result.lower_confidence));
+                                       std::to_string(result.bottom_y) +
+                                       " confidence=" + std::to_string(result.lower_confidence));
 
                 return result;
             }
