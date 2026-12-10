@@ -137,8 +137,11 @@ namespace st6
         // カウンター値を読み取り（数字テンプレート使用）
         int read_counter(const cv::Mat &roi);
 
+        // Convert image to per-pixel max channel brightness and enhance local contrast via CLAHE.
+        cv::Mat toMaxChannelAndClahe(const cv::Mat& src);
+
         // 操作系バッジを検出 (anchor_pos: upper_timer_top_edge アンカー位置)
-                ControlTypeResult detect_control_badge(const cv::Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos);
+        ControlTypeResult detect_control_badge(const cv::Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos);
 
         // 状態マシン用
         InputSegment current_segment_;

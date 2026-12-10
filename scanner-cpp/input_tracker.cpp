@@ -242,6 +242,31 @@ namespace st6
         return -1;
     }
 
+    // Compute per-pixel max channel and apply CLAHE to reduce tint and glow variance.
+    Mat InputTracker::toMaxChannelAndClahe(const Mat &src)
+    {
+        if (src.empty())
+            return Mat();
+
+        Mat base;
+        if (src.channels() >= 3)
+        {
+            std::vector<Mat> ch;
+            split(src, ch);
+            max(ch[0], ch[1], base);
+            max(base, ch[2], base);
+        }
+        else
+        {
+            base = src.clone();
+        }
+
+        Ptr<CLAHE> clahe = createCLAHE(2.0, Size(4, 4));
+        Mat enhanced;
+        clahe->apply(base, enhanced);
+        return enhanced;
+    }
+
     ControlTypeResult InputTracker::detect_control_badge(const Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos)
     {
         ControlTypeResult result;
@@ -369,6 +394,9 @@ namespace st6
                 cvtColor(modern_tmpl, tmpl_gray, COLOR_BGR2GRAY);
             else
                 tmpl_gray = modern_tmpl.clone();
+
+            roi_gray = toMaxChannelAndClahe(roi);
+            tmpl_gray = toMaxChannelAndClahe(modern_tmpl);
 
             if (tmpl_gray.cols <= roi_gray.cols && tmpl_gray.rows <= roi_gray.rows)
             {
