@@ -929,7 +929,7 @@ extern "C"
     static bool find_fight_frame(ScannerImpl *impl)
     {
         Mat frame;
-        int max_attempts = 1000;
+        int max_attempts = 1080;
 
         impl->cap.set(CAP_PROP_POS_FRAMES, 0);
         impl->load_round_logo_templates();
@@ -993,8 +993,8 @@ extern "C"
         }
 
         // fight.png 検出後、演出があり実際の開始ではない。
-        // 76フレーム進んで実際の開始フレームとする
-        int actual_start_frame = detected_round_start_frame + 76;
+        // 75フレーム進んで実際の開始フレームとする
+        int actual_start_frame = detected_round_start_frame + 75;
 
         // 実際の開始フレームでキャリブレーションを実行
         impl->cap.set(CAP_PROP_POS_FRAMES, actual_start_frame);
