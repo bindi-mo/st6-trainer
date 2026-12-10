@@ -230,17 +230,3 @@ std::string CharNames::match(const cv::Mat& frame, int x_start, int x_end,
 
     return best_name;
 }
-
-void CharNames::save_roi_image(const cv::Mat& normalized, const std::string& out_dir,
-                               const std::string& player, int frame_number,
-                               int x, int y, int w, int h)
-{
-    cv::Rect roi(x, y, w, h);
-    if (roi.x >= 0 && roi.y >= 0 &&
-        roi.x + roi.width <= normalized.cols &&
-        roi.y + roi.height <= normalized.rows)
-    {
-        std::string path = out_dir + "\\char_name_" + player + "_f" + std::to_string(frame_number) + ".png";
-        cv::imwrite(path, normalized(roi));
-    }
-}
