@@ -878,6 +878,7 @@ struct ScannerImpl
 
 extern "C"
 {
+    string out_dir;
 
     SCANNER_API ScannerVersion scanner_api_version()
     {
@@ -890,6 +891,39 @@ extern "C"
     }
 
     // ===== New Callback-based Streaming API Implementation =====
+    static void set_out_dir(string &out_dir)
+    {
+        const char *temp_env = getenv("TEMP");
+        string temp_dir = temp_env ? temp_env : "C:\\Temp";
+        out_dir = temp_dir + "\\st6-trainer";
+        namespace fs = std::filesystem;
+        fs::create_directories(out_dir);
+        cout << "[Debug] Saved ROI images to " << out_dir << endl;
+    }
+
+    // Helper: save a single ROI image with bounds check
+    static void save_roi_image(const Mat &normalized, const string &out_dir,
+                               const string &type, const string &player, int frame_number,
+                               int x, int y, int w, int h)
+    {
+        Rect roi(x, y, w, h);
+        if (roi.x >= 0 && roi.y >= 0 &&
+            roi.x + roi.width <= normalized.cols &&
+            roi.y + roi.height <= normalized.rows)
+        {
+            string path;
+            if (frame_number > 0)
+            {
+                path = out_dir + "\\" + type + "_" + player + "_f" + to_string(frame_number) + ".png";
+            }
+            else
+            {
+                path = out_dir + "\\" + type + "_" + player + ".png";
+            }
+
+            imwrite(path, normalized(roi));
+        }
+    }
 
     // Helper: Find fight.png frame and seek to it
     static bool find_fight_frame(ScannerImpl *impl)
@@ -1042,6 +1076,13 @@ extern "C"
         impl->input_tracker->set_control_icon_offset("P1", hud_offset::CTRL_ICON_P1_X, hud_offset::CTRL_ICON_Y);
         impl->input_tracker->set_control_icon_offset("P2", hud_offset::CTRL_ICON_P2_X, hud_offset::CTRL_ICON_Y);
 
+#ifdef SCANNER_DEBUG
+        save_roi_image(frame, out_dir, "ctrl", "p1", 0,
+                       impl->ctrl_icon_loc_p1.x, impl->ctrl_icon_loc_p1.y, 36, 39);
+        save_roi_image(frame, out_dir, "ctrl", "p2", 0,
+                       impl->ctrl_icon_loc_p2.x, impl->ctrl_icon_loc_p2.y, 36, 39);
+#endif
+
         auto ctrl1 = impl->input_tracker->resolve_control_type(frame, impl->config.control_type_confidence_threshold, "P1", impl->ctrl_icon_loc_p1);
         auto ctrl2 = impl->input_tracker->resolve_control_type(frame, impl->config.control_type_confidence_threshold, "P2", impl->ctrl_icon_loc_p2);
 
@@ -1093,26 +1134,6 @@ extern "C"
         return ok;
     }
 
-    // Forward declarations for helper functions used in calibration loop
-    static void save_roi_image(const Mat &normalized, const string &out_dir,
-                               const string &type, const string &player, int frame_number,
-                               int x, int y, int w, int h);
-
-    // Helper: save a single ROI image with bounds check
-    static void save_roi_image(const Mat &normalized, const string &out_dir,
-                               const string &type, const string &player, int frame_number,
-                               int x, int y, int w, int h)
-    {
-        Rect roi(x, y, w, h);
-        if (roi.x >= 0 && roi.y >= 0 &&
-            roi.x + roi.width <= normalized.cols &&
-            roi.y + roi.height <= normalized.rows)
-        {
-            string path = out_dir + "\\" + type + "_" + player + "_f" + to_string(frame_number) + ".png";
-            imwrite(path, normalized(roi));
-        }
-    }
-
     // Helper: Run calibration loop
     static bool run_calibration_loop(ScannerImpl *impl)
     {
@@ -1136,20 +1157,6 @@ extern "C"
         Mat frame = impl->first_frame.clone();
         int stable_frame = -1;
 
-#ifdef SCANNER_DEBUG
-        string out_dir;
-        if (impl->debug_save_roi)
-        {
-            const char *temp_env = getenv("TEMP");
-            string temp_dir = temp_env ? temp_env : "C:\\Temp";
-            out_dir = temp_dir + "\\st6-trainer";
-            namespace fs = std::filesystem;
-            fs::create_directories(out_dir);
-
-            cout << "[Debug] Saved character name ROI images to " << out_dir << endl;
-        }
-#endif
-
         for (int i = 0; i < 81; i++)
         {
             if (i > 0)
@@ -1168,6 +1175,8 @@ extern "C"
             string ctrl_p1, ctrl_p2;
             double char_conf_p1 = 0.0, char_conf_p2 = 0.0;
             double ctrl_conf_p1 = 0.0, ctrl_conf_p2 = 0.0;
+
+            set_out_dir(out_dir);
 
             int timer_x = 0;
             bool anchors_ok = detect_all_anchors(impl, frame, top_y, bottom_y, timer_x, upper_conf, lower_conf);
@@ -1196,8 +1205,8 @@ extern "C"
                     }
                 }
 
-                CharNames::save_roi_image(frame, out_dir, "p1", frame_number,
-                                          char_p1_x_start, char_p1_y_start, char_name_w_p1, char_name_h_p1);
+                save_roi_image(frame, out_dir, "char_name", "p1", frame_number,
+                               char_p1_x_start, char_p1_y_start, char_name_w_p1, char_name_h_p1);
 
                 // P2 character name ROI (right-aligned) - use exact match position and template's actual size
                 int char_p2_x_start = impl->char_names->match_x_p2();
@@ -1214,8 +1223,8 @@ extern "C"
                     }
                 }
 
-                CharNames::save_roi_image(frame, out_dir, "p2", frame_number,
-                                          char_p2_x_start, char_p2_y_start, char_name_w_p2, char_name_h_p2);
+                save_roi_image(frame, out_dir, "char_name", "p2", frame_number,
+                               char_p2_x_start, char_p2_y_start, char_name_w_p2, char_name_h_p2);
             }
 #endif
 
