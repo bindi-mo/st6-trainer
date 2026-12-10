@@ -74,16 +74,15 @@ NormalizationResult RasterNormalizer::normalize(const cv::Mat& input_frame) {
         return result;
     }
     
-    // Check input frame for black frame detection
+    // Check input frame for black frame detection (grayscale conversion done once)
     double input_min, input_max;
-    cv::Point input_min_loc, input_max_loc;
     cv::Mat input_gray;
     if (input_frame.channels() == 3) {
         cv::cvtColor(input_frame, input_gray, cv::COLOR_BGR2GRAY);
     } else {
-        input_gray = input_frame.clone();
+        input_gray = input_frame;
     }
-    cv::minMaxLoc(input_gray, &input_min, &input_max, &input_min_loc, &input_max_loc);
+    cv::minMaxLoc(input_gray, &input_min, &input_max);
     
     if (input_max < 10.0) {
         result.error_code = "E_BLACK_FRAME";
@@ -112,30 +111,43 @@ NormalizationResult RasterNormalizer::normalize(const cv::Mat& input_frame) {
         return result;
     }
     
-    // Step 4: Crop content region
-    cv::Mat cropped = input_frame(cv::Rect(x_off, y_off, content_w, content_h)).clone();
+    // Step 4: Crop content region (skip clone when full frame)
+    bool is_full_frame = (x_off == 0 && y_off == 0 && 
+                          content_w == input_frame.cols && 
+                          content_h == input_frame.rows);
     
-    // Check cropped frame for black frame detection
-    cv::Mat cropped_gray;
-    if (cropped.channels() == 3) {
-        cv::cvtColor(cropped, cropped_gray, cv::COLOR_BGR2GRAY);
+    cv::Mat cropped;
+    if (is_full_frame) {
+        cropped = input_frame;
     } else {
-        cropped_gray = cropped.clone();
-    }
-    double cropped_min, cropped_max;
-    cv::minMaxLoc(cropped_gray, &cropped_min, &cropped_max);
-    
-    if (cropped_max < 10.0) {
-        result.error_code = "E_BLACK_FRAME";
-        result.error_message = "Cropped frame is black (max_val=" + std::to_string(cropped_max) + ")";
-        std::cerr << "[RasterNormalizer] " << result.error_message << std::endl;
-        return result;
+        cropped = input_frame(cv::Rect(x_off, y_off, content_w, content_h)).clone();
     }
     
-    // Step 5: Scale to canonical raster
+    // Check cropped frame for black frame detection (only when cropping occurred)
+    if (!is_full_frame) {
+        cv::Mat cropped_gray;
+        if (cropped.channels() == 3) {
+            cv::cvtColor(cropped, cropped_gray, cv::COLOR_BGR2GRAY);
+        } else {
+            cropped_gray = cropped;
+        }
+        double cropped_min, cropped_max;
+        cv::minMaxLoc(cropped_gray, &cropped_min, &cropped_max);
+        
+        if (cropped_max < 10.0) {
+            result.error_code = "E_BLACK_FRAME";
+            result.error_message = "Cropped frame is black (max_val=" + std::to_string(cropped_max) + ")";
+            std::cerr << "[RasterNormalizer] " << result.error_message << std::endl;
+            return result;
+        }
+    }
+    
+    // Step 5: Scale to canonical raster (INTER_AREA for downscaling, INTER_LINEAR otherwise)
     cv::Mat normalized;
+    int interpolation = (input_frame.cols > canonical_width_ || input_frame.rows > canonical_height_)
+                        ? cv::INTER_AREA : cv::INTER_LINEAR;
     cv::resize(cropped, normalized, cv::Size(canonical_width_, canonical_height_), 
-               0, 0, cv::INTER_LINEAR);
+               0, 0, interpolation);
     
     result.success = true;
     result.normalized_frame = normalized;
