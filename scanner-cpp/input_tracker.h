@@ -34,7 +34,7 @@ namespace st6
         std::string control_type; // "classic" / "modern" / ""
         double confidence;        // 判定信頼度
         bool resolved;            // 判定完了フラグ
-            cv::Point location;       // アイコン検出位置（ROI内座標）
+        cv::Point location;       // アイコン検出位置（ROI内座標）
     };
 
     // 入力イベントセグメント（連続する同一入力をまとめたもの）
@@ -71,9 +71,9 @@ namespace st6
         void init_templates();
 
         // 操作系（classic/modern）を判定（1回のみ実行）
-                // player: "P1" または "P2" - プレイヤーごとに画面左右の領域を検索
-                // anchor_pos: upper_timer_top_edge アンカーの絶対座標
-                ControlTypeResult resolve_control_type(const cv::Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos = cv::Point(0, 0));
+        // player: "P1" または "P2" - プレイヤーごとに画面左右の領域を検索
+        // anchor_pos: upper_timer_top_edge アンカーの絶対座標
+        ControlTypeResult resolve_control_type(const cv::Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos = cv::Point(0, 0));
 
         // 操作系を設定（resolve_control_type の結果を保存）
         void set_control_type(const std::string &player, const std::string &control_type);
@@ -138,7 +138,7 @@ namespace st6
         int read_counter(const cv::Mat &roi);
 
         // Convert image to per-pixel max channel brightness and enhance local contrast via CLAHE.
-        cv::Mat toMaxChannelAndClahe(const cv::Mat& src);
+        cv::Mat toMaxChannelAndClahe(const cv::Mat &src);
 
         // 操作系バッジを検出 (anchor_pos: upper_timer_top_edge アンカー位置)
         ControlTypeResult detect_control_badge(const cv::Mat &frame, double threshold, const std::string &player, const cv::Point &anchor_pos);
