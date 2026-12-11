@@ -1191,40 +1191,39 @@ extern "C"
                 int frame_number = impl->current_frame;
 
                 // P1 character name ROI - use exact match position and template's actual size
-                int char_p1_x_start = impl->char_names->match_x_p1();
-                int char_p1_y_start = top_y + hud_offset::CHAR_NAME_Y;
-                int char_name_w_p1 = 192;
-                int char_name_h_p1 = 20;
+                int char_x_start = impl->char_names->match_x_p1();
+                int char_y_start = top_y + hud_offset::CHAR_NAME_Y;
+                int char_w = 192;
+                int char_h = 20;
                 for (const auto &ctmpl : impl->char_names->templates())
                 {
                     if (ctmpl.name == char_p1)
                     {
-                        char_name_w_p1 = ctmpl.template_img.cols;
-                        char_name_h_p1 = ctmpl.template_img.rows;
+                        char_w = ctmpl.template_img.cols;
+                        char_h = ctmpl.template_img.rows;
                         break;
                     }
                 }
 
                 save_roi_image(frame, out_dir, "char_name", "p1", frame_number,
-                               char_p1_x_start, char_p1_y_start, char_name_w_p1, char_name_h_p1);
+                               char_x_start, char_y_start, char_w, char_h);
 
                 // P2 character name ROI (right-aligned) - use exact match position and template's actual size
-                int char_p2_x_start = impl->char_names->match_x_p2();
-                int char_p2_y_start = char_p1_y_start;
-                int char_name_w_p2 = 192;
-                int char_name_h_p2 = 20;
+                char_x_start = impl->char_names->match_x_p2();
+                char_w = 192;
+                char_h = 20;
                 for (const auto &ctmpl : impl->char_names->templates())
                 {
                     if (ctmpl.name == char_p2)
                     {
-                        char_name_w_p2 = ctmpl.template_img.cols;
-                        char_name_h_p2 = ctmpl.template_img.rows;
+                        char_w = ctmpl.template_img.cols;
+                        char_h = ctmpl.template_img.rows;
                         break;
                     }
                 }
 
                 save_roi_image(frame, out_dir, "char_name", "p2", frame_number,
-                               char_p2_x_start, char_p2_y_start, char_name_w_p2, char_name_h_p2);
+                               char_x_start, char_y_start, char_w, char_h);
             }
 #endif
 
