@@ -2015,17 +2015,11 @@ extern "C"
                         continue;
                     }
 
-                    // 真っ黒フレームのみ軽量ロゴ検出を実行
-                    update_round_state_lightweight(impl, frame);
+                    impl->current_round_state = ScannerImpl::RoundState::WAIT_FIGHT_LOGO;
 
                     if (impl->match_ended)
                     {
-                        compute_match_result(impl);
-                        if (impl->scan_handlers && impl->scan_handlers->on_match_end)
-                        {
-                            impl->scan_handlers->on_match_end(&impl->current_match_result, impl->scan_ctx);
-                        }
-                        return 0; // Normal completion
+                        impl->current_round_state = ScannerImpl::RoundState::MATCH_ENDED;
                     }
                     break;
                 }
@@ -2037,18 +2031,8 @@ extern "C"
                     {
                         impl->scan_handlers->on_match_end(&impl->current_match_result, impl->scan_ctx);
                     }
-                    return 0; // Normal completion
+                    frame_idx = max_frame;
                 }
-                }
-            }
-
-            // End of video reached
-            if (impl->match_ended)
-            {
-                compute_match_result(impl);
-                if (impl->scan_handlers && impl->scan_handlers->on_match_end)
-                {
-                    impl->scan_handlers->on_match_end(&impl->current_match_result, impl->scan_ctx);
                 }
             }
 
